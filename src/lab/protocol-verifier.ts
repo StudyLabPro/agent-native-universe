@@ -6,20 +6,30 @@ import { createCapabilityState, executeCapabilityPlan } from "./capability-regis
 import { validateGenesisConfig } from "./config.js";
 import {
   LIVE_COGNITION_OVERDRAFT_REASON,
+  LIVE_CORROBORATION_REASON,
   LiveExhaustionTracker,
+  assertCorroboratedTask,
   assertExternalTask,
   calibrationTaskCount,
+  corroboratedTaskId,
   epochBoundaryExpiries,
   externalTaskId,
+  hasIndependentCorroboration,
   inheritedGenesisOf,
+  isCorroboratedTask,
   isExternalTask,
   isEmptyLiveArchivePlan,
   emptyLiveArchivePlan,
   liveThinkingDebit,
+  liveLinkDividends,
+  LIVE_LINK_DIVIDEND_REASON,
+  liveReferralBonus,
+  LIVE_REFERRAL_BONUS_REASON,
   openTaskBacklog,
   planLiveArchive,
   proportionalReward,
   type LiveArchivePlan,
+  type LiveCorroboratedTaskInput,
   type LiveExternalTaskInput,
 } from "./epoch-rules.js";
 import { equalJson, type PendingOracle } from "./evaluator.js";
@@ -127,6 +137,7 @@ const LIVE_EVENT_PHASES: Readonly<Partial<Record<LabEventType, readonly TickPhas
   "violation.recorded": ["resolution", "observation"],
   "agent.retired": ["pressure", "upkeep"],
   "verdict.recorded": ["evaluation"],
+  "corroboration.settled": ["evaluation"],
   "task.archived": ["upkeep"],
   "submission.archived": ["upkeep"],
   "message.archived": ["upkeep"],
@@ -439,6 +450,9 @@ export class LabProtocolVerifier {
         break;
       case "task.evaluated":
         this.#verifyEvaluation(event, state);
+        break;
+      case "corroboration.settled":
+        this.#verifyCorroboration(event, state);
         break;
       case "resource.transferred":
         if (event.phase === "resolution") this.#verifyPaidOutcome(event, "transfer", state);
@@ -965,44 +979,46 @@ export class LabProtocolVerifier {
       this.#fail(event, "recorded work precedes the tick's calibration work");
     }
     assertNoParticipants(event, this.#fail.bind(this));
-    if (event.data.source !== "external") this.#fail(event, `unknown task.created source ${String(event.data.source)}`);
+    const source = event.data.source;
+    if (source !== "external" && source !== "corroborated") {
+      this.#fail(event, `unknown task.created source ${String(source)}`);
+    }
+    const family = source === "corroborated" ? "corroborated" : "external";
     const payload = event.data.task;
     if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
       this.#fail(event, "task.created must carry a task object");
     }
     const raw = payload as Record<string, unknown>;
-    const input = raw.input as Partial<LiveExternalTaskInput> | undefined;
+    const input = raw.input as Record<string, unknown> | null | undefined;
     if (input === null || typeof input !== "object" || Array.isArray(input)) {
-      this.#fail(event, "a recorded external task must carry an input object");
+      this.#fail(event, `a recorded ${family} task must carry an input object`);
     }
     // Rebuilt field by field, so an extra field anywhere in the payload
-    // changes the hash and is refused.
+    // changes the hash and is refused. The two families carry different bodies.
+    const rebuiltInput = source === "corroborated"
+      ? { operation: input!.operation, left: input!.left, right: input!.right }
+      : { kind: input!.kind, slug: input!.slug, prompt: input!.prompt, rubric: input!.rubric };
     const task = {
       id: String(raw.id),
-      family: "external",
-      input: {
-        kind: input!.kind,
-        slug: input!.slug,
-        prompt: input!.prompt,
-        rubric: input!.rubric,
-      },
+      family,
+      input: rebuiltInput,
       createdTick: raw.createdTick,
       deadlineTick: raw.deadlineTick,
       status: "available",
     } as unknown as LabTaskState;
     try {
-      assertExternalTask(task, event.tick);
+      if (source === "corroborated") assertCorroboratedTask(task, event.tick);
+      else assertExternalTask(task, event.tick);
     } catch (error) {
-      this.#fail(event, `recorded external task is not admissible: ${errorMessage(error)}`);
+      this.#fail(event, `recorded ${family} task is not admissible: ${errorMessage(error)}`);
     }
-    if (task.id !== externalTaskId(
-      task.createdTick,
-      task.deadlineTick,
-      task.input as unknown as LiveExternalTaskInput,
-    )) {
-      this.#fail(event, "recorded external task id is not the commitment to its own content");
+    const expectedId = source === "corroborated"
+      ? corroboratedTaskId(task.createdTick, task.deadlineTick, task.input as unknown as LiveCorroboratedTaskInput)
+      : externalTaskId(task.createdTick, task.deadlineTick, task.input as unknown as LiveExternalTaskInput);
+    if (task.id !== expectedId) {
+      this.#fail(event, `recorded ${family} task id is not the commitment to its own content`);
     }
-    assertExact(event.data, { task, source: "external" }, event, this.#fail.bind(this), "recorded external task");
+    assertExact(event.data, { task, source }, event, this.#fail.bind(this), `recorded ${family} task`);
     if (openTaskBacklog(state) >= this.config.taskStream.maxBacklog) {
       this.#fail(event, "recorded work exceeds the bounded backlog");
     }
@@ -1659,9 +1675,12 @@ export class LabProtocolVerifier {
     if (submission === undefined) this.#fail(event, `unknown pending submission ${pending.id}`);
     const task = state.tasks[submission.taskId];
     if (task === undefined) this.#fail(event, `unknown task ${submission.taskId}`);
-    // Calibration work is regenerated against its hidden oracle; recorded
-    // external work is graded by the verdict that must already be on record.
+    // Three graders: calibration work is regenerated against its hidden
+    // oracle; recorded external work is graded by the verdict already on
+    // record; corroborated work is graded by neither — completed provisionally
+    // and accepted, with its reward withheld until a peer verifies it.
     const external = isExternalTask(task);
+    const corroborated = isCorroboratedTask(task);
     let accepted: boolean;
     let qualityPpm: number;
     let expectedData: Record<string, unknown>;
@@ -1685,6 +1704,21 @@ export class LabProtocolVerifier {
         completedTick: event.tick,
       };
       this.#pendingVerdict = undefined;
+    } else if (corroborated) {
+      if (this.#pendingVerdict !== undefined) {
+        this.#fail(event, "corroborated work is graded by a peer, never by a recorded verdict");
+      }
+      accepted = true;
+      qualityPpm = PPM;
+      expectedData = {
+        taskId: task.id,
+        submissionId: submission.id,
+        accepted,
+        qualityPpm,
+        latencyTicks: event.tick - task.createdTick,
+        violations: 0,
+        completedTick: event.tick,
+      };
     } else {
       if (this.#pendingVerdict !== undefined) {
         this.#fail(event, "calibration work is graded by its oracle, never by a recorded verdict");
@@ -1708,10 +1742,12 @@ export class LabProtocolVerifier {
     }
     assertExact(event.data, expectedData, event, this.#fail.bind(this), "task evaluation");
     this.#oracles.delete(task.id);
+    // Corroborated work pays nothing here: its reward is withheld and released
+    // later at its settlement (see #verifyCorroboration).
     const reward = qualityPpm === PPM
       ? this.config.acceptedTaskReward
       : proportionalReward(this.config.acceptedTaskReward, qualityPpm);
-    if (accepted && this.#physics.canAfford(state.treasury, reward)) {
+    if (!corroborated && accepted && this.#physics.canAfford(state.treasury, reward)) {
       this.#rewards = RESOURCE_KINDS.flatMap((resource) => {
         const amount = reward[resource];
         return amount === 0 ? [] : [{
@@ -1728,6 +1764,165 @@ export class LabProtocolVerifier {
           },
         }];
       });
+      // Live-only collaboration dividend — regenerated from the SAME shared
+      // function world.ts emits from, against the treasury remaining after the
+      // main reward, so the sequence is byte-identical.
+      if (this.#live) {
+        const running = { ...state.treasury };
+        for (const resource of RESOURCE_KINDS) running[resource] -= reward[resource];
+        for (const dividend of liveLinkDividends(reward, state.links, submission.agentId, running)) {
+          running[dividend.resource] -= dividend.amount;
+          this.#rewards.push({
+            actorId: "@treasury" as const,
+            targetId: dividend.toId,
+            causationId: event.eventId,
+            data: {
+              fromId: "@treasury",
+              toId: dividend.toId,
+              resource: dividend.resource,
+              amount: dividend.amount,
+              reason: LIVE_LINK_DIVIDEND_REASON,
+              taskId: task.id,
+            },
+          });
+        }
+        const referral = state.referrals?.[task.id];
+        if (
+          referral !== undefined
+          && referral.referee === submission.agentId
+          && referral.referrer !== submission.agentId
+          && state.agents[referral.referrer]?.active === true
+        ) {
+          for (const bonus of liveReferralBonus(reward, referral.referrer, running)) {
+            running[bonus.resource] -= bonus.amount;
+            this.#rewards.push({
+              actorId: "@treasury" as const,
+              targetId: bonus.toId,
+              causationId: event.eventId,
+              data: {
+                fromId: "@treasury",
+                toId: bonus.toId,
+                resource: bonus.resource,
+                amount: bonus.amount,
+                reason: LIVE_REFERRAL_BONUS_REASON,
+                taskId: task.id,
+              },
+            });
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * A corroboration settlement releases the reward withheld from a corroborated
+   * task once a peer has independently verified it. The anchor is validated
+   * against the same conditions the reducer enforces, then the payout sequence
+   * is regenerated from the same shared functions world.ts emits from — the
+   * completer's reward, the link dividend to peers linked to the completer
+   * (which is why a verifier keeps a link to an author it corroborates), and a
+   * referral bonus — so the trailing transfers verify through `#verifyReward`.
+   * A desync fails here rather than silently in production.
+   */
+  #verifyCorroboration(event: LabEvent, state: WorldState): void {
+    if (!this.#live) this.#fail(event, "corroboration settlement is a live-only rule");
+    const taskId = event.data.taskId;
+    const submissionId = event.data.submissionId;
+    if (typeof taskId !== "string" || typeof submissionId !== "string") {
+      this.#fail(event, "corroboration.settled must carry a taskId and submissionId");
+    }
+    const task = state.tasks[taskId];
+    if (task === undefined) this.#fail(event, `unknown corroborated task ${taskId}`);
+    if (!isCorroboratedTask(task)) this.#fail(event, "corroboration.settled names a non-corroborated task");
+    if (task.status !== "completed" || task.evaluationEventId === undefined) {
+      this.#fail(event, "corroboration.settled requires a completed, evaluated task");
+    }
+    const submission = state.submissions[submissionId];
+    if (submission === undefined) this.#fail(event, `unknown submission ${submissionId}`);
+    if (submission.taskId !== task.id) this.#fail(event, "the settled submission does not belong to its task");
+    if (!submission.accepted) this.#fail(event, "corroboration settles an accepted submission");
+    const owed = state.corroborationOwed?.[task.id];
+    if (owed === undefined) this.#fail(event, "corroboration.settled has no owed reward for the task");
+    if (owed.settledBy !== undefined) this.#fail(event, `corroboration for ${task.id} is already settled`);
+    if (owed.submitter !== submission.agentId) this.#fail(event, "the owed corroboration names a different submitter");
+    if (!hasIndependentCorroboration(state, submission.id, submission.agentId)) {
+      this.#fail(event, "corroboration.settled requires an independent verdict-true verification");
+    }
+    if (
+      event.actorId !== submission.agentId
+      || event.targetId !== undefined
+      || event.causationId !== task.evaluationEventId
+    ) {
+      this.#fail(event, "corroboration.settled provenance differs from its evaluation");
+    }
+    assertExact(
+      event.data,
+      { taskId: task.id, submissionId: submission.id },
+      event,
+      this.#fail.bind(this),
+      "corroboration settlement",
+    );
+
+    const reward = this.config.acceptedTaskReward;
+    if (this.#physics.canAfford(state.treasury, reward)) {
+      this.#rewards = RESOURCE_KINDS.flatMap((resource) => {
+        const amount = reward[resource];
+        return amount === 0 ? [] : [{
+          actorId: "@treasury" as const,
+          targetId: submission.agentId,
+          causationId: event.eventId,
+          data: {
+            fromId: "@treasury",
+            toId: submission.agentId,
+            resource,
+            amount,
+            reason: LIVE_CORROBORATION_REASON,
+            taskId: task.id,
+          },
+        }];
+      });
+      const running = { ...state.treasury };
+      for (const resource of RESOURCE_KINDS) running[resource] -= reward[resource];
+      for (const dividend of liveLinkDividends(reward, state.links, submission.agentId, running)) {
+        running[dividend.resource] -= dividend.amount;
+        this.#rewards.push({
+          actorId: "@treasury" as const,
+          targetId: dividend.toId,
+          causationId: event.eventId,
+          data: {
+            fromId: "@treasury",
+            toId: dividend.toId,
+            resource: dividend.resource,
+            amount: dividend.amount,
+            reason: LIVE_LINK_DIVIDEND_REASON,
+            taskId: task.id,
+          },
+        });
+      }
+      const referral = state.referrals?.[task.id];
+      if (
+        referral !== undefined
+        && referral.referee === submission.agentId
+        && referral.referrer !== submission.agentId
+        && state.agents[referral.referrer]?.active === true
+      ) {
+        for (const bonus of liveReferralBonus(reward, referral.referrer, running)) {
+          running[bonus.resource] -= bonus.amount;
+          this.#rewards.push({
+            actorId: "@treasury" as const,
+            targetId: bonus.toId,
+            causationId: event.eventId,
+            data: {
+              fromId: "@treasury",
+              toId: bonus.toId,
+              resource: bonus.resource,
+              amount: bonus.amount,
+              reason: LIVE_REFERRAL_BONUS_REASON,
+              taskId: task.id,
+            },
+          });
+        }
+      }
     }
   }
 

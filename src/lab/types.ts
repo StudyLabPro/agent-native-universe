@@ -89,13 +89,21 @@ export type TaskFamily =
   | "state_recovery";
 
 /**
- * Live-only task family for tasks that enter the world from a recorded
- * external source. It is deliberately NOT a `TaskFamily`: the frozen list of
- * eight families in `config.ts`/`metrics.ts` is part of the scientific
- * measurement (specialization is computed over exactly those eight), and the
- * literal must never appear in a non-live world state.
+ * Live-only task families for work that a seed can never produce.
+ *
+ * They are deliberately NOT `TaskFamily`: the frozen list of eight families in
+ * `config.ts`/`metrics.ts` is part of the scientific measurement
+ * (specialization is computed over exactly those eight), and these literals
+ * must never appear in a non-live world state.
+ *
+ *  - `external` enters from a recorded source and is graded by a recorded
+ *    verdict (phase L3b).
+ *  - `corroborated` is peer-verified work (Genesis-Live collaboration): its
+ *    reward is withheld at evaluation and paid only once a *different* agent
+ *    independently verifies the answer, which is what makes such a task
+ *    impossible to profit from alone.
  */
-export type LiveTaskFamily = TaskFamily | "external";
+export type LiveTaskFamily = TaskFamily | "external" | "corroborated";
 
 export type TaskStatus = "available" | "claimed" | "submitted" | "completed" | "expired";
 
@@ -421,6 +429,16 @@ export interface WorldState {
   started: boolean;
   agents: Record<string, LabAgentState>;
   links: Record<string, LabLinkState>;
+  /** Live-only: taskId -> who referred it to which specialist. Populated when a
+   * referral message is delivered, spent as a referral bonus when that specialist
+   * completes the task, cleared when the task settles. */
+  referrals?: Record<string, { referrer: string; referee: string }>;
+  /** Live-only: the unpaid ledger of corroborated work. A corroborated task's
+   * reward is withheld at evaluation and recorded here (taskId -> its submitter);
+   * `settledBy` is stamped with the settlement event once a peer has verified the
+   * answer, so the payout is authorised exactly once and cannot be re-triggered.
+   * The entry leaves with the task when it is archived. */
+  corroborationOwed?: Record<string, { submitter: string; settledBy?: string }>;
   tasks: Record<string, LabTaskState>;
   submissions: Record<string, SubmissionState>;
   submissionOrder: string[];
@@ -491,6 +509,8 @@ export interface Observation {
   submissions: SubmissionObservation[];
   inbox: MessageObservation[];
   visibleAgents: string[];
+  /** For each visible agent, the task families it most often succeeds at, strongest first. Public behavioural history, not oracle truth. */
+  peerSpecialties: Record<string, string[]>;
   neighbors: string[];
   capabilities: Array<Pick<CapabilityState, "id" | "ownerId" | "inputs" | "outputs" | "tests" | "cost">>;
   physics: PhysicsState;
@@ -569,6 +589,7 @@ export type LabEventType =
   | "task.submitted"
   | "task.evaluated"
   | "submission.verified"
+  | "corroboration.settled"
   | "task.expired"
   | "link.created"
   | "link.removed"

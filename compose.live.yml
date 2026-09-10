@@ -99,6 +99,11 @@ services:
       # собственный записанный вход.
       - --task-inbox
       - /inbox/tasks.jsonl
+      # Вердикты приходят файлом, а не от грейдер-модели: внешняя работа
+      # моста MagicBrain оценивается фактическим измерением прогона, и
+      # мнению модели тут делать нечего. --verdict-inbox заменяет грейдер.
+      - --verdict-inbox
+      - /inbox/verdicts.jsonl
       - --physics-inbox
       - /inbox/physics.jsonl
       # Стражи супервизора (fs, провайдер) — чистое развёртывание, ни один
@@ -161,6 +166,10 @@ services:
       - ${ANU_LIVE_EVIDENCE_DIR:-/var/lib/anu-live/evidence}:/data
       - ${ANU_LIVE_INBOX_DIR:-/var/lib/anu-live/inbox}:/inbox:ro
       - ${ANU_LIVE_TIERS_FILE:-/opt/anu-live/tiers.json}:/config/tiers.json:ro
+      # Конфигурация эксперимента монтируется, когда она отличается от той,
+      # что лежит в образе: экономику мышления пришлось править по измерению
+      # (см. RUNBOOK). Значение по умолчанию указывает на файл в образе.
+      - ${ANU_LIVE_CONFIG_FILE:-/root/anu-live-local/config.live.json}:/config/live.json:ro
     networks:
       - llm-control
     # Раннер — не сервер: встроенный HEALTHCHECK образа (GET /readyz) для

@@ -12,7 +12,14 @@
  * calibration generator, which the single-embodiment invariant forbids. What
  * a composite source composes here is therefore recorded sources only.
  */
-import { assertExternalTask, externalTaskId, type LiveExternalTaskInput } from "../epoch-rules.js";
+import {
+  assertCorroboratedTask,
+  assertExternalTask,
+  corroboratedTaskId,
+  externalTaskId,
+  type LiveCorroboratedTaskInput,
+  type LiveExternalTaskInput,
+} from "../epoch-rules.js";
 import type { LiveTaskSource } from "../live-ports.js";
 import type { LabTaskState } from "../types.js";
 import {
@@ -20,6 +27,7 @@ import {
   assertKnownFields,
   assertNotAddressed,
   readInbox,
+  requiredInboxInteger,
   requiredInboxString,
   requiredInboxTick,
 } from "./recorded-inbox.js";
@@ -31,6 +39,10 @@ export const LIVE_TASK_INBOX_SEGMENTS: readonly string[] = Object.freeze(["tasks
 
 const TASK_RECORD_FIELDS: readonly string[] = Object.freeze([
   "tick", "deadlineTick", "slug", "prompt", "rubric",
+]);
+
+const CORROBORATED_RECORD_FIELDS: readonly string[] = Object.freeze([
+  "tick", "deadlineTick", "operation", "left", "right",
 ]);
 
 /**
@@ -123,6 +135,100 @@ export class FileTaskSource implements LiveTaskSource {
   async next(tick: number, capacity: number): Promise<LabTaskState[]> {
     const records = await readInbox(this.#path, "The external task inbox");
     return admit(parseExternalTaskRecords(records), tick, capacity);
+  }
+}
+
+/** Identity of the file-backed corroborated task inbox. */
+export const LIVE_CORROBORATED_TASK_SOURCE_ID = "corroborated-task-source-v1";
+/** The corroborated inbox path, relative to the universe root. */
+export const LIVE_CORROBORATED_TASK_INBOX_SEGMENTS: readonly string[] =
+  Object.freeze(["tasks", "corroborated-inbox.jsonl"]);
+
+/**
+ * One line of the corroborated inbox, turned into the task the world commits.
+ *
+ * Structurally identical to an external record, but its family is
+ * `corroborated`: the world will withhold its reward at evaluation and pay it
+ * only once a peer has independently verified the answer. The id commits to the
+ * content in a family-specific domain, so a corroborated and an external record
+ * with the same body still name two different tasks.
+ */
+export function parseCorroboratedTaskRecord(record: Record<string, unknown>): LabTaskState {
+  assertNotAddressed(record, "A corroborated task record");
+  assertKnownFields(record, CORROBORATED_RECORD_FIELDS, "A corroborated task record");
+  const tick = requiredInboxTick(record, "tick", "A corroborated task record");
+  const deadlineTick = requiredInboxTick(record, "deadlineTick", "A corroborated task record");
+  const input: LiveCorroboratedTaskInput = {
+    operation: requiredInboxString(record, "operation", "A corroborated task record") as LiveCorroboratedTaskInput["operation"],
+    left: requiredInboxInteger(record, "left", "A corroborated task record"),
+    right: requiredInboxInteger(record, "right", "A corroborated task record"),
+  };
+  const task: LabTaskState = {
+    id: corroboratedTaskId(tick, deadlineTick, input),
+    family: "corroborated",
+    input: { ...input },
+    createdTick: tick,
+    deadlineTick,
+    status: "available",
+  };
+  if (deadlineTick <= tick) {
+    throw new RecordedInputError("A corroborated task record needs a deadlineTick after its tick");
+  }
+  try {
+    assertCorroboratedTask(task, tick);
+  } catch (error) {
+    throw new RecordedInputError(
+      `A corroborated task record is not admissible: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return task;
+}
+
+/** Parse a whole corroborated inbox, refusing two records that produce one task. */
+export function parseCorroboratedTaskRecords(
+  records: readonly Record<string, unknown>[],
+): LabTaskState[] {
+  const tasks: LabTaskState[] = [];
+  const seen = new Set<string>();
+  for (const record of records) {
+    const task = parseCorroboratedTaskRecord(record);
+    if (seen.has(task.id)) {
+      throw new RecordedInputError(`The corroborated task inbox records ${task.id} twice`);
+    }
+    seen.add(task.id);
+    tasks.push(task);
+  }
+  return tasks;
+}
+
+/** An in-memory corroborated task source — the shape a test or a driver supplies. */
+export class RecordedCorroboratedTaskSource implements LiveTaskSource {
+  readonly id: string;
+  readonly #tasks: readonly LabTaskState[];
+
+  constructor(records: readonly Record<string, unknown>[], id = LIVE_CORROBORATED_TASK_SOURCE_ID) {
+    this.id = id;
+    this.#tasks = parseCorroboratedTaskRecords(records);
+  }
+
+  async next(tick: number, capacity: number): Promise<LabTaskState[]> {
+    return admit(this.#tasks, tick, capacity);
+  }
+}
+
+/** `tasks/corroborated-inbox.jsonl`, re-read every tick (resume-trivial, like the external inbox). */
+export class FileCorroboratedTaskSource implements LiveTaskSource {
+  readonly id: string;
+  readonly #path: string;
+
+  constructor(path: string, id = LIVE_CORROBORATED_TASK_SOURCE_ID) {
+    this.#path = path;
+    this.id = id;
+  }
+
+  async next(tick: number, capacity: number): Promise<LabTaskState[]> {
+    const records = await readInbox(this.#path, "The corroborated task inbox");
+    return admit(parseCorroboratedTaskRecords(records), tick, capacity);
   }
 }
 
