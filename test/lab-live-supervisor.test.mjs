@@ -163,6 +163,85 @@ test("a provider outage pauses the universe at a tick boundary and commits nothi
   assert.equal(clean.link.commitment, result.link.commitment);
 });
 
+/** A fake real-time clock that only moves when the supervisor waits. */
+function pacedClock() {
+  const clock = { now: 0, waits: [] };
+  clock.observations = {
+    now: () => clock.now,
+    wait: async (ms) => {
+      clock.waits.push(ms);
+      clock.now += ms;
+    },
+  };
+  return clock;
+}
+
+test("pacing spaces ticks in real time and leaves the evidence untouched", async (t) => {
+  const config = supervisedConfig();
+  const root = await tempDir(t, "anu-live-paced-");
+  const clock = pacedClock();
+  const paced = await runLiveEpoch({
+    dataRoot: root,
+    config,
+    cognition: scriptedLiveCognition(),
+    supervisor: { outageTicks: 0, minTickMs: 900_000, ...clock.observations },
+  });
+
+  // The first tick runs at once; every later one waits out the interval.
+  assert.equal(clock.waits.length, paced.ticks - 1);
+  assert.ok(clock.waits.every((ms) => ms === 900_000), "consecutive ticks are exactly one interval apart");
+
+  const cleanRoot = await tempDir(t, "anu-live-unpaced-");
+  const clean = await runLiveEpoch({ dataRoot: cleanRoot, config, cognition: scriptedLiveCognition() });
+  assert.equal(clean.runId, paced.runId, "pacing does not change the epoch's identity");
+  assert.equal(clean.summary.finalEventHash, paced.summary.finalEventHash);
+  assert.equal(clean.summary.finalStateHash, paced.summary.finalStateHash);
+  assert.equal(clean.link.commitment, paced.link.commitment);
+});
+
+test("a stop during a pacing wait ends the wait, finishes the tick and resumes cleanly", async (t) => {
+  const config = supervisedConfig();
+  const root = await tempDir(t, "anu-live-paced-stop-");
+  const plan = await planLiveEpoch({ dataRoot: root, config, cognition: scriptedLiveCognition() });
+  const store = openLiveEpochEvidence(root, "U0001", plan.manifest.runId);
+  const stop = new AbortController();
+  let waits = 0;
+  let abortedWait;
+  await assert.rejects(
+    runLiveEpoch({
+      dataRoot: root,
+      config,
+      cognition: scriptedLiveCognition(),
+      signal: stop.signal,
+      supervisor: {
+        outageTicks: 0,
+        minTickMs: 900_000,
+        now: () => 0,
+        wait: async (ms, signal) => {
+          waits += 1;
+          if (waits === 5) {
+            stop.abort();
+            abortedWait = signal?.aborted;
+          }
+        },
+      },
+    }),
+    (error) => error?.name === "GenesisRunPausedError",
+  );
+  assert.equal(waits, 5, "the aborted wait was the last one");
+  assert.equal(abortedWait, true, "the wait sees the stop on its own signal");
+  const stopped = await readFile(store.eventsPath, "utf8");
+  // Tick 6 had already consulted when the stop arrived: it finished, then the
+  // universe paused at its boundary instead of starting tick 7.
+  assert.equal(countType(stopped, "tick.completed"), 6);
+
+  const resumed = await runLiveEpoch({ dataRoot: root, config, cognition: scriptedLiveCognition() });
+  const cleanRoot = await tempDir(t, "anu-live-paced-stop-clean-");
+  const clean = await runLiveEpoch({ dataRoot: cleanRoot, config, cognition: scriptedLiveCognition() });
+  assert.equal(resumed.summary.finalEventHash, clean.summary.finalEventHash, "a stopped pacing wait leaves no trace");
+  assert.equal(resumed.link.commitment, clean.link.commitment);
+});
+
 test("the disk guard refuses to start a universe on a full volume, and writes nothing while it waits", async (t) => {
   const root = await tempDir(t, "anu-live-disk-start-");
   const config = supervisedConfig();
@@ -353,7 +432,7 @@ test("anu lab live --help documents the guards and the whole flag surface", () =
   for (const flag of [
     "--data-dir", "--experiment", "--universe-id", "--config", "--epoch-ticks", "--epochs",
     "--tiers", "--task-inbox", "--verdict-inbox", "--physics-inbox",
-    "--outage-ticks", "--min-free-bytes", "--probe-interval-ms",
+    "--outage-ticks", "--min-free-bytes", "--probe-interval-ms", "--min-tick-ms",
     "--recover-stale-lease", "--accept-parent-engine", "--no-compaction",
   ]) {
     assert.ok(help.usage.includes(flag.replace("--", "--")) || flag in help.options, `usage or options documents ${flag}`);
@@ -363,7 +442,7 @@ test("anu lab live --help documents the guards and the whole flag surface", () =
   assert.match(help.options["--min-free-bytes"], /free bytes of the evidence volume/);
   for (const variable of [
     "ANU_LIVE_TIERS", "ANU_LLM_BASE_URL", "ANU_LIVE_OUTAGE_TICKS", "ANU_LIVE_MIN_FREE_BYTES",
-    "ANU_LIVE_PROBE_INTERVAL_MS", "ANU_LIVE_TASK_INBOX", "ANU_LIVE_VERDICT_INBOX", "ANU_LIVE_PHYSICS_INBOX",
+    "ANU_LIVE_PROBE_INTERVAL_MS", "ANU_LIVE_MIN_TICK_MS", "ANU_LIVE_TASK_INBOX", "ANU_LIVE_VERDICT_INBOX", "ANU_LIVE_PHYSICS_INBOX",
   ]) {
     assert.ok(typeof help.environment[variable] === "string", `${variable} is documented`);
   }

@@ -75,6 +75,8 @@ export interface LiveSupervisorObservations {
   probe?(signal?: AbortSignal): Promise<boolean>;
   /** Wait between probes. Defaults to a real timer. */
   wait?(ms: number, signal?: AbortSignal): Promise<void>;
+  /** Real time in milliseconds, for pacing. Defaults to `Date.now`. */
+  now?(): number;
 }
 
 export interface LiveSupervisorOptions extends LiveSupervisorObservations {
@@ -92,6 +94,11 @@ export interface LiveSupervisorOptions extends LiveSupervisorObservations {
   probeIntervalMs?: number;
   /** How many probe rounds a pause may last before the supervisor gives up. */
   maxProbeRounds?: number;
+  /**
+   * Pacing: at most one tick per this many milliseconds of real time. `0`
+   * (the default) lets ticks run as fast as the consultations answer.
+   */
+  minTickMs?: number;
   onPause?(pause: LivePause): void | Promise<void>;
   onResume?(pause: LivePause): void | Promise<void>;
 }
@@ -140,10 +147,11 @@ export function assertLiveSupervisorOptions(value: unknown): LiveSupervisorOptio
     assertPositiveInteger(options.probeIntervalMs, "supervisor.probeIntervalMs");
   }
   if (options.maxProbeRounds !== undefined) assertPositiveInteger(options.maxProbeRounds, "supervisor.maxProbeRounds");
+  if (options.minTickMs !== undefined) assertNonNegativeInteger(options.minTickMs, "supervisor.minTickMs");
   for (const key of Object.keys(options)) {
     if (![
-      "outageTicks", "minFreeBytes", "probeIntervalMs", "maxProbeRounds",
-      "freeBytes", "probe", "wait", "onPause", "onResume",
+      "outageTicks", "minFreeBytes", "probeIntervalMs", "maxProbeRounds", "minTickMs",
+      "freeBytes", "probe", "wait", "now", "onPause", "onResume",
     ].includes(key)) {
       throw new Error(`supervisor contains unknown field ${key}`);
     }
@@ -190,8 +198,11 @@ export class LiveSupervisor {
   readonly #maxProbeRounds: number;
   readonly #freeBytes: (path: string) => Promise<number>;
   readonly #wait: (ms: number, signal?: AbortSignal) => Promise<void>;
+  readonly #minTickMs: number;
+  readonly #now: () => number;
 
   #failingTicks = 0;
+  #lastTickAt: number | undefined;
   #tripped: LivePause | undefined;
   #controller: AbortController | undefined;
   #forwardParentAbort: (() => void) | undefined;
@@ -206,6 +217,8 @@ export class LiveSupervisor {
     this.#maxProbeRounds = options.maxProbeRounds ?? Number.MAX_SAFE_INTEGER;
     this.#freeBytes = options.freeBytes ?? defaultFreeBytes;
     this.#wait = options.wait ?? defaultWait;
+    this.#minTickMs = options.minTickMs ?? 0;
+    this.#now = options.now ?? Date.now;
   }
 
   /** The pause that stopped the universe, while it is stopped. */
@@ -292,9 +305,30 @@ export class LiveSupervisor {
       async propose(requests: readonly CognitionRequest[], signal?: AbortSignal): Promise<CognitionRecord[]> {
         const records = await port.propose(requests, signal);
         await supervisor.#observeTick(requests, records);
+        await supervisor.#pace(signal);
         return records;
       },
     };
+  }
+
+  /**
+   * Pacing: at most one tick per `minTickMs` of real time.
+   *
+   * The wait sits after the tick's consultations have resolved and before
+   * their records return to the world, so like the guards it decides only
+   * *when* the world advances: the records, and so the evidence, are exactly
+   * what an unpaced tick would have produced. An abort (a stop, or a guard
+   * that tripped in this tick) ends the wait at once, and the tick finishes
+   * with the records it already has.
+   */
+  async #pace(signal?: AbortSignal): Promise<void> {
+    if (this.#minTickMs <= 0) return;
+    const last = this.#lastTickAt;
+    if (last !== undefined && this.#tripped === undefined && signal?.aborted !== true) {
+      const remaining = last + this.#minTickMs - this.#now();
+      if (remaining > 0) await this.#wait(remaining, signal);
+    }
+    this.#lastTickAt = this.#now();
   }
 
   /** Health of one tick, then the two guards. Never throws into the world. */

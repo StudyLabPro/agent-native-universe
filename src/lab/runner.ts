@@ -168,6 +168,7 @@ const LIVE_OPTIONS = new Set([
   "epochs",
   "experiment",
   "min-free-bytes",
+  "min-tick-ms",
   "no-compaction",
   "outage-ticks",
   "physics-inbox",
@@ -897,7 +898,7 @@ async function executeLive(argv: readonly string[], io: LabCliIo): Promise<void>
       usage: `anu lab live [--data-dir PATH] [--experiment ${LAB_LIVE_EXPERIMENT_ID}] [--universe-id ${LIVE_UNIVERSE_ID}]`
         + " [--config PATH] [--epoch-ticks N] [--epochs N] [--tiers PATH]"
         + " [--task-inbox PATH] [--verdict-inbox PATH] [--physics-inbox PATH]"
-        + " [--outage-ticks N] [--min-free-bytes N] [--probe-interval-ms N]"
+        + " [--outage-ticks N] [--min-free-bytes N] [--probe-interval-ms N] [--min-tick-ms N]"
         + " [--recover-stale-lease true] [--accept-parent-engine VERSION] [--no-compaction true]",
       options: {
         "--data-dir": "evidence root; the universe lives at <data-dir>/genesis-live/<universe-id>/ (default: ./runs)",
@@ -913,6 +914,7 @@ async function executeLive(argv: readonly string[], io: LabCliIo): Promise<void>
         "--outage-ticks": `consecutive ticks with no consulted answer before the universe pauses at a tick boundary (default: ${LIVE_DEFAULT_OUTAGE_TICKS}; 0 disables)`,
         "--min-free-bytes": "free bytes of the evidence volume below which the universe pauses (default: 0, the guard is off)",
         "--probe-interval-ms": `milliseconds between recovery probes while paused (default: ${LIVE_DEFAULT_PROBE_INTERVAL_MS})`,
+        "--min-tick-ms": "pacing: at most one tick per this many milliseconds of real time (default: 0, unpaced); never enters the evidence",
         "--recover-stale-lease": "take over a writer lease this process can prove stale (a crashed epoch)",
         "--accept-parent-engine": "continue a chain whose parent epoch was produced by this engine version",
         "--no-compaction": "inherit a parent's final state verbatim instead of compacting it with the archive windows",
@@ -929,6 +931,7 @@ async function executeLive(argv: readonly string[], io: LabCliIo): Promise<void>
         ANU_LIVE_OUTAGE_TICKS: "default for --outage-ticks",
         ANU_LIVE_MIN_FREE_BYTES: "default for --min-free-bytes",
         ANU_LIVE_PROBE_INTERVAL_MS: "default for --probe-interval-ms",
+        ANU_LIVE_MIN_TICK_MS: "default for --min-tick-ms",
       },
       notes: [
         `Only experiment ${LAB_LIVE_EXPERIMENT_ID} may run live; the scientific track and the canary are refused.`,
@@ -965,6 +968,8 @@ async function executeLive(argv: readonly string[], io: LabCliIo): Promise<void>
     ?? environmentInteger("ANU_LIVE_MIN_FREE_BYTES", 0, 0);
   const probeIntervalMs = optionalInteger(options.values, "probe-interval-ms", 1, MAX_PROBE_INTERVAL_MS)
     ?? environmentInteger("ANU_LIVE_PROBE_INTERVAL_MS", LIVE_DEFAULT_PROBE_INTERVAL_MS, 1);
+  const minTickMs = optionalInteger(options.values, "min-tick-ms", 0, MAX_PROBE_INTERVAL_MS)
+    ?? environmentInteger("ANU_LIVE_MIN_TICK_MS", 0, 0);
   const compaction = optionFlag(options.values, "no-compaction") ? "none" : "windows";
   const recoverStaleLease = optionFlag(options.values, "recover-stale-lease");
 
@@ -999,6 +1004,7 @@ async function executeLive(argv: readonly string[], io: LabCliIo): Promise<void>
       outageTicks,
       minFreeBytes,
       probeIntervalMs,
+      minTickMs,
       onPause: (pause) => writeJson(io.stdout, {
         command: "live", status: "paused", universeId, ...pause,
       }),

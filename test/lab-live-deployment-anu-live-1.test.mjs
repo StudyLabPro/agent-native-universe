@@ -122,11 +122,13 @@ test("the anu-live-1 tiers file is a valid tiers spec and prices exactly what th
   // Every tier's ceiling has to sit above the reasoning volume its model
   // actually produces, or the answer is truncated, fails to parse, and the
   // record lands as `rejected` with no actions — a consultation paid for and
-  // wasted. Measured on the real deployments: gpt-oss-120b with
-  // reasoning_effort "low" spends on the order of a hundred tokens,
-  // qwen3-6-35b-a3b 1.6-2.1k (thinking cannot be switched off) and kimi-k2-6
-  // 0.9-2.6k. `maxTokens` also sets the affordability reserve, so these are
-  // not free to inflate either.
+  // wasted. Measured on the real deployment (2026-11-15), gpt-oss-120b on an
+  // agent-sized prompt: reasoning_effort "low" about a hundred tokens,
+  // "medium" 0.6-0.73k, "high" 2.6-3.2k. (The earlier standard and deliberate
+  // models, qwen3-6-35b-a3b at 1.6-2.1k and kimi-k2-6 at 0.9-2.6k, were
+  // replaced for cost: at MWS prices their output cost 5x and 12x.)
+  // `maxTokens` also sets the affordability reserve, so these are not free to
+  // inflate either.
   const MEASURED_REASONING_CEILING = { fast: 512, standard: 3_000, deliberate: 3_500 };
   for (const tier of ["fast", "standard", "deliberate"]) {
     assert.ok(
@@ -134,13 +136,15 @@ test("the anu-live-1 tiers file is a valid tiers spec and prices exactly what th
       `${tier}.maxTokens must clear the measured reasoning ceiling of its model`,
     );
   }
-  // The one tier whose model honours it: without reasoning_effort "low"
-  // gpt-oss-120b is not the cheap tier this deployment prices it as.
-  assert.deepEqual(
-    tiers.fast.requestOverrides,
-    { reasoning_effort: "low" },
-    "the fast tier must carry the reasoning_effort override its model needs",
-  );
+  // One model, three depths: the tiers differ by reasoning effort, and
+  // without it gpt-oss-120b is not the cheap tier this deployment prices it as.
+  for (const [tier, effort] of [["fast", "low"], ["standard", "medium"], ["deliberate", "high"]]) {
+    assert.deepEqual(
+      tiers[tier].requestOverrides,
+      { reasoning_effort: effort },
+      `the ${tier} tier must carry reasoning_effort ${effort}`,
+    );
+  }
 
   // The rate limit must sit ABOVE the stack's physical ceiling, not on it:
   // eight concurrent requests at the ~1s floor latency is up to 480 per
