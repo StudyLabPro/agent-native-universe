@@ -273,7 +273,10 @@ ssh "$ANU_LIVE_VM_USER@$ANU_LIVE_VM_IP" 'docker compose version && \
    по чеклисту `RUNBOOK.md` §2: SA `anu-live` — чтение секретов `anu-live-*`
    и pull из реестра.
 3. Устанавливает на VM профиль `mws` (0600, root) — без него
-   `anu-secrets.service` не прочитает ничего.
+   `anu-secrets.service` не прочитает ничего. Проверено 2026-11-15: ключ
+   на диске VM не нужен, `mws init --vm-sa` авторизуется сервисным
+   аккаунтом, привязанным к самой VM (`anu-live`); CLI статический, его
+   достаточно скопировать в `/root/.local/bin/mws`.
 
 **Критерий (выполняет владелец на VM):**
 ```bash
@@ -579,8 +582,15 @@ ss -ltn | grep -E ':(13000|13100)\b' && echo "ПОРТ ЗАНЯТ — выбра
 #   ANU_LIVE_TUNNEL_USER=<пользователь SSH>
 #   ANU_LIVE_TUNNEL_REMOTE_PORT=3000
 #   ANU_LIVE_TUNNEL_LOCAL_PORT=13000
+#   ANU_LIVE_TUNNEL_BIND=127.0.0.1   # или адрес docker0 (см. ниже)
 systemctl enable --now anu-live-tunnel@observer
 ```
+
+**Витрина в контейнере (проверено 2026-11-15).** Сайт на Lab работает в
+контейнере, и петля Lab ему недоступна. Туннель привязывается к адресу
+`docker0` (`ANU_LIVE_TUNNEL_BIND`), а контейнер получает имя этого адреса
+через `extra_hosts: ["<имя>:host-gateway"]`. Порт не слушает внешний
+интерфейс, и токен Observer'а всё равно обязателен.
 
 **Токен Observer'а НИКОГДА не подставляется в командную строку.**
 Аргументы процесса видны любому пользователю Lab через `/proc/*/cmdline`

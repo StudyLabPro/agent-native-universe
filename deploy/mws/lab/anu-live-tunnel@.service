@@ -23,7 +23,7 @@ EnvironmentFile=/etc/anu-live-tunnel/%i.env
 ExecStart=/usr/bin/ssh -N \
   -o ExitOnForwardFailure=yes \
   -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
-  -L ${ANU_LIVE_TUNNEL_LOCAL_PORT}:127.0.0.1:${ANU_LIVE_TUNNEL_REMOTE_PORT} \
+  -L ${ANU_LIVE_TUNNEL_BIND}:${ANU_LIVE_TUNNEL_LOCAL_PORT}:127.0.0.1:${ANU_LIVE_TUNNEL_REMOTE_PORT} \
   ${ANU_LIVE_TUNNEL_USER}@${ANU_LIVE_TUNNEL_HOST}
 Restart=always
 RestartSec=10
