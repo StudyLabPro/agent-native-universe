@@ -112,12 +112,18 @@ S3-запись под `anu-anchor` проверяется запуском `dep
 create --active`, без данных). Версии с реальными значениями создаёт
 **владелец вручную**:
 
+Проверенная форма (первый запуск, 2026-11-15, mws v0.2.1). Значение
+передаётся файлом тела запроса, а не аргументом командной строки: аргументы
+процесса видны через `/proc/*/cmdline`. Файл 0600, удалить сразу после вызова.
+
 ```bash
-# Формат ввода данных версии секрета — сверить при первом реальном запуске
-# (см. §8 docs/GENESIS_LIVE.md); ниже — заведомо НЕ финальная команда, а
-# место, где она появится после подтверждения формата.
-mws secretmanager secret-version create secretmanager/projects/${MWS_PROJECT}/secrets/anu-live-provider-key/secretVersions/1 ...
+# body.json: {"spec": {"active": true, "data": {"value": "<секрет>"}}}
+mws secretmanager secret add-secret-version \
+  secretmanager/projects/${MWS_PROJECT}/secrets/anu-live-provider-key --body @body.json -f json
 ```
+
+`secret-version get-data` отдаёт `{"value": "<секрет>"}`: сырая строка, без
+base64. `anu-secrets.sh` разбирает ровно это поле.
 
 **Чтение версии — проверенная форма вызова CLI** (справка прочитана
 2026-09-08): у `secret-version get-data` есть позиционный `<id>` вида

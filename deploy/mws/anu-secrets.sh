@@ -120,26 +120,19 @@ for name in "${SECRETS[@]}"; do
     exit 1
   fi
 
-  # НЕПРОВЕРЕННЫЙ ФАКТ (docs/GENESIS_LIVE.md §8): точное имя поля с данными и
-  # его кодировка. Ниже — рабочее предположение (поле data в base64, иначе
-  # сырая строка); при первом реальном запуске подтвердить и вписать факт в
-  # RUNBOOK.md §3.
+  # ПРОВЕРЕННЫЙ ФАКТ (первый запуск, 2026-11-15, mws v0.2.1): версия создаётся
+  # `secret add-secret-version` с данными-словарём {"value": "<секрет>"}, а
+  # `secret-version get-data -f json` отдаёт ровно {"value": "<секрет>"} —
+  # сырую строку, без base64. Прежняя догадка «попробовать base64» ломала
+  # токен, который случайно состоит только из символов base64, поэтому
+  # декодирования здесь больше нет.
   printf '%s' "$payload" | python3 -c '
-import sys, json, base64
+import sys, json
 doc = json.load(sys.stdin)
-value = None
-for key in ("data", "value", "payload"):
-    candidate = doc.get(key) if isinstance(doc, dict) else None
-    if isinstance(candidate, str) and candidate:
-        value = candidate
-        break
-if value is None:
-    sys.exit("anu-secrets: не найдено поле с данными секрета в ответе mws")
-try:
-    out = base64.b64decode(value, validate=True).decode("utf-8", "strict")
-except Exception:
-    out = value
-sys.stdout.write(out)
+value = doc.get("value") if isinstance(doc, dict) else None
+if not isinstance(value, str) or not value:
+    sys.exit("anu-secrets: в ответе get-data нет строкового поля value")
+sys.stdout.write(value)
 ' > "$tmp"
 
   [[ -s "$tmp" ]] || { echo "anu-secrets: секрет ${name} прочитан пустым — отказ." >&2; rm -f "$tmp"; exit 1; }
