@@ -31,7 +31,7 @@ async function readEnvExample() {
   return values;
 }
 
-test("the anu-live-1 universe config is the canonical physics, resized only where the machine forces it", async () => {
+test("the anu-live-1 universe config is the canonical physics, resized where the machine forces it and rebalanced where a recorded epoch showed it", async () => {
   // This host has 4 vCPU, 8 GB of RAM and one 50 GB boot disk: no separate
   // evidence disk exists and none can be created (the nbs-pl2 quota is spent).
   // Exactly five values are allowed to differ from the canonical universe, and
@@ -63,11 +63,27 @@ test("the anu-live-1 universe config is the canonical physics, resized only wher
   // `deploy/mws/DEPLOY_LIVE.md` §5 and step Ш7.
   assert.equal(host.initialResources.llmTokens, 400_000);
   // Its own seed: a differently-sized universe must never be mistaken for the
-  // canonical one in someone else's report.
-  assert.equal(host.seed, "genesis-live-anu-live-1-u0001");
+  // canonical one in someone else's report. "-r2" is the second universe on
+  // this host (2026-11-16); the first is archived, not deleted.
+  assert.equal(host.seed, "genesis-live-anu-live-1-u0001-r2");
 
-  // Everything else — prices, task stream, archive windows, tier prices,
-  // exhaustion, treasury, checkpoint interval — is the canonical physics.
+  // The economy of thinking, rebalanced from a recorded epoch (2026-11-15,
+  // first universe on this host): about 0.2 accepted tasks per answered
+  // consultation, a fast consultation metering ~3.3k tokens. At the canonical
+  // reward of 5000 llmTokens and tier prices of 1x/3x/8x the population spent
+  // more than it earned and 13 of 16 agents entered epoch 1 with nothing left
+  // to think with, which the recorded physics inbox cannot repair by design.
+  // All three tiers now run one model at three reasoning efforts, so a token
+  // costs the same on every tier and the depth of a thought is priced by its
+  // own length. A reward of 25000 makes an average consultation earn about
+  // what it costs: agents that solve more grow, the others thin out.
+  assert.equal(host.acceptedTaskReward.llmTokens, 25_000);
+  for (const tier of ["fast", "standard", "deliberate"]) {
+    assert.equal(host.live.tiers[tier].pricePpm, 1_000_000, `${tier} is priced at one llmToken per token`);
+  }
+
+  // Everything else — prices, task stream, archive windows, exhaustion,
+  // treasury, checkpoint interval — is the canonical physics.
   const strip = (config) => {
     const copy = structuredClone(config);
     copy.agents = null;
@@ -75,6 +91,8 @@ test("the anu-live-1 universe config is the canonical physics, resized only wher
     copy.seed = null;
     copy.initialResources.llmTokens = null;
     copy.live.epochTicks = null;
+    copy.acceptedTaskReward.llmTokens = null;
+    for (const tier of ["fast", "standard", "deliberate"]) copy.live.tiers[tier].pricePpm = null;
     return copy;
   };
   assert.deepEqual(strip(host), strip(canonical));

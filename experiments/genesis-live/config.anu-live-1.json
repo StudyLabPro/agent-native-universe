@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "experimentId": "genesis-live",
-  "seed": "genesis-live-anu-live-1-u0001",
+  "seed": "genesis-live-anu-live-1-u0001-r2",
   "ticks": 250,
   "agents": 16,
   "metricEvery": 10,
@@ -24,7 +24,7 @@
     "bandwidthBytes": 0,
     "computeMs": 0,
     "credits": 5,
-    "llmTokens": 5000,
+    "llmTokens": 25000,
     "storageBytes": 0
   },
   "costs": {
@@ -192,13 +192,13 @@
     "fsyncEveryTick": true,
     "tiers": {
       "deliberate": {
-        "pricePpm": 8000000
+        "pricePpm": 1000000
       },
       "fast": {
         "pricePpm": 1000000
       },
       "standard": {
-        "pricePpm": 3000000
+        "pricePpm": 1000000
       }
     }
   }
