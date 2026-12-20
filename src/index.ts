@@ -12,4 +12,5 @@ export * from "./runtime/discovery-mesh.js";
 export * from "./runtime/negotiation.js";
 export * from "./runtime/topology-runtime.js";
 export * from "./runtime/universe.js";
+export * from "./runtime/observation-exchange.js";
 export * from "./storage/event-store.js";

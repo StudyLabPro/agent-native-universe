@@ -31,6 +31,42 @@ NanoAgents can:
 - strengthen, weaken, sleep, reactivate and retire relationships;
 - clone, split and merge while preserving lineage.
 
+### Local observation exchange
+
+`exchangeObservations(observations, edges, rounds)` reproduces the diffusion of
+fragments of a 5×5 grid across four NanoAgents. Run the example in a Node.js
+ES module after `npm run build`.
+
+```js
+import { exchangeObservations } from "agent-native-universe";
+
+const fragments = [0, 1, 2, 3].map(i =>
+  Array.from({ length: 25 }, (_, k) => k === i ? (i % 2 ? -1 : 1) : 0)
+);
+const { states, messages } = await exchangeObservations(
+  fragments, [[0, 1], [1, 2], [2, 3]], 3
+);
+
+console.log(states.map(round => round[3][0])); // [0, 0, 0, 1]
+console.log(messages); // [6, 6, 6]
+```
+
+Each input array has 25 row-major cells. Values `-1` and `1` are observations,
+and `0` means unknown. Overlapping observations must agree, even if the agents
+are disconnected. Each undirected edge must appear once as `[i, j]` with
+`0 <= i < j < 4`. The round count is an integer from zero through three.
+
+The caller fixes the graph. A fresh local `Universe` creates the four agents and
+connects each allowed pair with a `LinkProtocol`. Each call to `Universe.evolve`
+allows both participants one turn. Agents merge their received observations
+only after every link has finished, so a cell travels at most one hop per round.
+`states[0]` contains the inputs and `states[r][i]` is the snapshot of agent `i`
+after round `r`. `messages[r - 1]` counts successful one-way
+`boundary_synchronized` events during that round. An unchanged projection passes
+its turn without adding a message. The experiment measures local information
+propagation. It uses no remote peers, inference model or reconstruction of
+unobserved cells.
+
 ### Autonomous encrypted mesh
 
 The `agent-native-universe/autonomous` entrypoint adds the missing end-to-end connections:
