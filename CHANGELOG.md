@@ -5,6 +5,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Local observation exchange
+
+- Added optional membership tracking and local representative selection to
+  `exchangeObservations`. Index sets travel over the existing links. Calls
+  without tracking keep the original return shape and message counts.
+
 ### Controlled LLM egress
 
 - Added a dependency-free OpenAI-compatible gateway and `anu lab gateway` CLI

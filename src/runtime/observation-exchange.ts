@@ -13,6 +13,13 @@ export interface ObservationExchange {
   messages: number[];
 }
 
+export interface TrackedObservationExchange extends ObservationExchange {
+  /** Sorted source indices known to each agent at the end of each round, including round zero. */
+  members: number[][][];
+  /** Smallest locally known source index in each round, including round zero. */
+  leaders: number[][];
+}
+
 function grid(value: unknown): number[] {
   if (!Array.isArray(value) || value.length !== CELLS) {
     throw new TypeError("Each observation must contain 25 cells");
@@ -33,9 +40,23 @@ function merge(target: number[], incoming: number[]): void {
   }
 }
 
-function integrate(agent: NanoAgent): number[] {
+function mergeMembers(known: Set<number>, incoming: unknown): void {
+  if (!Array.isArray(incoming) || !incoming.length || incoming.length > AGENTS) {
+    throw new ProtocolViolation("Missing or invalid observation sources");
+  }
+  for (const id of incoming) {
+    if (!Number.isInteger(id) || id < 0 || id >= AGENTS) {
+      throw new ProtocolViolation("Invalid observation source index");
+    }
+    known.add(id);
+  }
+}
+
+function integrate(agent: NanoAgent, trackMembers: boolean) {
   const { exposedState, ephemeralState, links } = agent.snapshot();
-  const next = grid(exposedState.cells);
+  const cells = grid(exposedState.cells);
+  const known = new Set<number>();
+  if (trackMembers) mergeMembers(known, exposedState.members);
   const inbox = ephemeralState.observedBoundaries;
   for (const link of links) {
     // ANU retains the last projection when the sender passes an unchanged turn.
@@ -43,20 +64,36 @@ function integrate(agent: NanoAgent): number[] {
     if (!isObject(observed) || !isObject(observed.boundary)) {
       throw new ProtocolViolation(`Missing observation on ${link}`);
     }
-    merge(next, grid(observed.boundary.cells));
+    merge(cells, grid(observed.boundary.cells));
+    if (trackMembers) mergeMembers(known, observed.boundary.members);
   }
-  return next;
+  return { cells, members: [...known].sort((a, b) => a - b) };
 }
 
 /**
  * Exchange non-conflicting fragments of a 5×5 grid over a fixed local topology.
  * Zero denotes unknown. Each round advances observations by at most one hop.
+ * With tracking enabled, agents also forward the indices of known sources.
  */
+export function exchangeObservations(
+  observations: number[][],
+  edges: number[][],
+  rounds: number,
+  options: { trackMembers: true }
+): Promise<TrackedObservationExchange>;
+export function exchangeObservations(
+  observations: number[][],
+  edges: number[][],
+  rounds: number,
+  options?: { trackMembers?: boolean }
+): Promise<ObservationExchange>;
 export async function exchangeObservations(
   observations: number[][],
   edges: number[][],
-  rounds: number
-): Promise<ObservationExchange> {
+  rounds: number,
+  { trackMembers = false }: { trackMembers?: boolean } = {}
+): Promise<ObservationExchange | TrackedObservationExchange> {
+  if (typeof trackMembers !== "boolean") throw new TypeError("Expected boolean trackMembers");
   if (!Number.isInteger(rounds) || rounds < 0 || rounds > 3) {
     throw new RangeError("Expected zero to three rounds");
   }
@@ -70,10 +107,10 @@ export async function exchangeObservations(
   for (const cells of initial) merge(validation, cells);
 
   const universe = new Universe();
-  const agents = initial.map(cells => {
+  const agents = initial.map((cells, i) => {
     const agent = universe.createAgent({
       objective: { primary: "Share observed cells with neighbors", secondary: [], antiGoals: [], weights: {} },
-      exposedState: { cells }
+      exposedState: trackMembers ? { cells, members: [i] } : { cells }
     });
     agent.activate();
     return agent;
@@ -89,6 +126,7 @@ export async function exchangeObservations(
   }
 
   const states = [initial];
+  const members = [initial.map((_, i) => [i])];
   const messages: number[] = [];
   const start = Date.now();
   for (let round = 0; round < rounds; round++) {
@@ -101,10 +139,13 @@ export async function exchangeObservations(
     if (report.errors.length) throw new ProtocolViolation(report.errors.map(error => error.message).join("; "));
     messages.push(report.events.filter(event => event.type === "boundary_synchronized").length);
 
-    // Finish all deliveries before exposing any newly learned cell for forwarding.
-    const next = agents.map(integrate);
-    agents.forEach((agent, i) => agent.expose({ cells: next[i]! }));
-    states.push(next);
+    // Neither cells nor source indices can cross a second link in this round.
+    const next = agents.map(agent => integrate(agent, trackMembers));
+    next.forEach((projection, i) => agents[i]!.expose(trackMembers ? projection : { cells: projection.cells }));
+    states.push(next.map(projection => projection.cells));
+    if (trackMembers) members.push(next.map(projection => projection.members));
   }
-  return { states, messages };
+  if (!trackMembers) return { states, messages };
+  const leaders = members.map(round => round.map(local => local[0]!));
+  return { states, messages, members, leaders };
 }

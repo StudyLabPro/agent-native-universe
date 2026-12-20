@@ -67,6 +67,35 @@ its turn without adding a message. The experiment measures local information
 propagation. It uses no remote peers, inference model or reconstruction of
 unobserved cells.
 
+#### Local group formation
+
+Pass `{ trackMembers: true }` as the fourth argument to include source indices
+in the same link projections. Each agent starts with its own input index. It
+unions its local set with the sets received from neighbours after each round.
+The smallest index known to that agent represents its group for that round.
+
+```js
+const trace = await exchangeObservations(
+  fragments, [[0, 1], [1, 2], [2, 3]], 3, { trackMembers: true }
+);
+console.log(trace.members.map(round => round[3])); // [[3], [2,3], [1,2,3], [0,1,2,3]]
+console.log(trace.leaders.map(round => round[3])); // [3, 2, 1, 0]
+```
+
+For a fixed graph with successful exchanges, `members[r][i]` is the sorted
+set of sources within `r` hops of agent `i`. Each round extends reach by one
+edge, so after three rounds every four-agent topology has one agreed
+representative per connected component. Before convergence the local groups
+can overlap and their representatives can differ.
+
+This tracks **which agents have been reached**, including agents with empty or
+identical observations. It does not attribute individual cells to sources or
+grant the representative any authority. Membership changes count as real
+transfers. On the chain above, identical grids produce message counts of
+`[6, 6, 6]` with tracking and `[6, 0, 0]` by default. Run
+`npm run build && node --test test/observation-exchange.test.mjs` to compare
+local membership and leaders against shortest paths on all 64 possible graphs.
+
 ### Autonomous encrypted mesh
 
 The `agent-native-universe/autonomous` entrypoint adds the missing end-to-end connections:
