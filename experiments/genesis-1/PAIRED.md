@@ -46,3 +46,23 @@ do
     --arms A,C,D,E,F --design paired-v2 --seed "genesis-1-$seed"
 done
 ```
+
+## Independent calculation
+
+```sh
+node experiments/genesis-1/paired-analysis.mjs ./runs > paired-report.json
+```
+
+Require exit status zero before consuming a report. The analyser selects
+all 25 manifests from the protocol constants. Each run is replayed from
+its event log, with final state, metrics, summary and local attestation
+checked before aggregation. It refuses a different workload or unmatched
+world. It does not trust labels in an exported comparison file.
+
+The denominator for success is 1203 admitted tasks per world. The load
+window contains 700 tasks. Percentages use counts before any rounding.
+The exploratory interval enumerates all 3125 ordered bootstrap samples
+of five paired seeds, with nearest-rank 2.5% and 97.5% endpoints. These
+endpoints can be unstable with five worlds. The two-sided sign test
+conditions on non-ties, assuming independent fair signs under its null.
+Even five wins give p = 0.0625. The window analysis is descriptive.
