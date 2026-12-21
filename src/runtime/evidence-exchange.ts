@@ -1,6 +1,6 @@
 import { ProtocolViolation } from "../core/errors.js";
 import type { JsonObject } from "../core/types.js";
-import { isObject, jsonByteLength } from "../core/utils.js";
+import { deepClone, isObject, jsonByteLength } from "../core/utils.js";
 import { Universe } from "./universe.js";
 
 const AGENTS = 4;
@@ -24,6 +24,18 @@ export interface EvidenceRequest {
   /** Additional source-local events, ingested before each exchange round. */
   arrivals?: readonly (readonly EvidenceEvent[])[];
 }
+
+/** A detached readout after a barrier, including the initial round zero. */
+export interface EvidenceFrame {
+  round: number;
+  states: number[][];
+  conflicts: number[][];
+  evidence: EvidenceEvent[][];
+  totalBytes: number;
+  totalMessages: number;
+}
+
+export type EvidenceStopAfter = (frame: EvidenceFrame) => boolean | Promise<boolean>;
 
 export interface EvidenceTransfer {
   from: number;
@@ -118,7 +130,11 @@ function project(view: Registers) {
  * Forward only observed registers over the real alternating local links.
  * Display cells are derived after each barrier and never become input evidence.
  */
-export async function exchangeEvidence({ events, edges, rounds, arrivals = [] }: EvidenceRequest): Promise<EvidenceTrace> {
+export async function exchangeEvidence(
+  { events, edges, rounds, arrivals = [] }: EvidenceRequest,
+  stopAfter?: EvidenceStopAfter
+): Promise<EvidenceTrace> {
+  if (stopAfter !== undefined && typeof stopAfter !== "function") throw new TypeError("Expected a stopAfter function");
   if (!Number.isSafeInteger(rounds) || rounds < 0 || rounds > 64) throw new RangeError("Expected 0–64 rounds");
   if (!Array.isArray(arrivals) || arrivals.length > rounds) throw new RangeError("Invalid arrival schedule");
   if (!Array.isArray(edges)) throw new TypeError("Expected an array of edges");
@@ -193,9 +209,19 @@ export async function exchangeEvidence({ events, edges, rounds, arrivals = [] }:
       trace.totalBytes += bytes;
     }
     const snapshots = views.map(project);
-    trace.states.push(snapshots.map(s => s.cells));
-    trace.conflicts.push(snapshots.map(s => s.conflicts));
-    trace.evidence.push(snapshots.map(s => s.evidence));
+    const states = snapshots.map(s => s.cells);
+    const conflicts = snapshots.map(s => s.conflicts);
+    const evidence = snapshots.map(s => s.evidence);
+    trace.states.push(states);
+    trace.conflicts.push(conflicts);
+    trace.evidence.push(evidence);
+    if (stopAfter) {
+      const stop = await stopAfter(deepClone({
+        round, states, conflicts, evidence, totalBytes: trace.totalBytes, totalMessages: trace.totalMessages
+      }));
+      if (typeof stop !== "boolean") throw new TypeError("Expected a boolean stopAfter decision");
+      if (stop) break;
+    }
   }
   return trace;
 }

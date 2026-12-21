@@ -98,6 +98,47 @@ test("only changes cross a link and stale records cannot resurrect a claim", asy
   assert.deepEqual(trace.evidence[3][1], trace.evidence[3][0]);
 });
 
+test("the observer may stop before any traffic or after any barrier and receives detached frames", async () => {
+  const events = [event(0, 3, 1, -1), event(1, 3, 1, 1)];
+  const arrivals = [[], [event(1, 3, 2, 0)]];
+  const input = { events, edges: chain, rounds: 4, arrivals };
+  for (let stopRound = 0; stopRound <= input.rounds; stopRound++) {
+    const expected = await exchangeEvidence({ ...input, rounds: stopRound, arrivals: arrivals.slice(0, stopRound) });
+    const frames = [];
+    const actual = await exchangeEvidence(input, async frame => {
+      frames.push(structuredClone(frame));
+      const round = frame.round;
+      frame.states[0][3] = 42;
+      frame.conflicts[0].push(-1);
+      frame.evidence[0][0].value = 0;
+      frame.totalBytes = -1;
+      await new Promise(resolve => setImmediate(resolve));
+      return round === stopRound;
+    });
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(frames, expected.states.map((states, round) => ({
+      round, states, conflicts: expected.conflicts[round], evidence: expected.evidence[round],
+      totalBytes: expected.bytes.slice(0, round).reduce((n, x) => n + x, 0),
+      totalMessages: expected.messages.slice(0, round).reduce((n, x) => n + x, 0)
+    })));
+  }
+  assert.deepEqual(await exchangeEvidence(input, () => false), await exchangeEvidence(input));
+});
+
+test("a missing or failed observer decision aborts exchange", async () => {
+  const input = { events: [event(0, 3, 1, 1)], edges: chain, rounds: 4 };
+  await assert.rejects(exchangeEvidence(input, null), TypeError);
+  await assert.rejects(exchangeEvidence(input, () => undefined), TypeError);
+  await assert.rejects(exchangeEvidence(input, async () => "false"), TypeError);
+  const visited = [];
+  await assert.rejects(exchangeEvidence(input, async ({ round }) => {
+    visited.push(round);
+    if (round === 1) throw new Error("observer closed");
+    return false;
+  }), /observer closed/);
+  assert.deepEqual(visited, [0, 1]);
+});
+
 test("evidence snapshots are isolated and incomplete or speculative input fails closed", async () => {
   const events = [event(0, 0, 1, 1)];
   const input = { events, edges: chain, rounds: 3 };

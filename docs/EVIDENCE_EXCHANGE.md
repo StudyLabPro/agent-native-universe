@@ -27,6 +27,33 @@ before anyone merges incoming deltas. A record can advance one edge per round.
 With successful exchanges, fixed edges and no further updates, all agents in
 a connected component have the same latest evidence within its diameter.
 
+## Stopping at a barrier
+
+An optional second argument of type `EvidenceStopAfter` can make a synchronous
+or asynchronous decision. The caller can, for instance, wait for a controller
+over IPC. This example imposes a hard limit of one exchange round.
+
+```js
+const trace = await exchangeEvidence(request, async frame => frame.round === 1);
+```
+
+The callback receives a detached `EvidenceFrame` after round zero and every
+completed round, including the last. Its `states[i]`, `conflicts[i]` and
+`evidence[i]` are copies of agent `i`'s readout in that round. Its
+`totalBytes` and `totalMessages` count traffic through that barrier. Changes
+to the frame cannot affect the trace or subsequent rounds.
+
+The exchange waits for the decision before applying the next batch or
+starting the next link turns. Returning `true` ends the loop immediately,
+so the returned trace contains only completed rounds. Stopping at zero
+produces one snapshot and no transfers. Returning `false` continues.
+Exceptions, rejected promises and non-boolean decisions abort the call.
+The controller sees all four local snapshots. A controller evaluating local
+decisions should restrict each decision to the appropriate agent's data.
+No observed conflict yet does not imply all potential sources have arrived.
+Check the expected source coverage and account for any future arrivals
+before declaring the readout complete.
+
 ## Local merge and visibility
 
 Each agent stores one register per (source, cell). The higher version wins
