@@ -5,6 +5,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Genesis-1 paired controls
+
+- Baselines now share world randomness across arms with independent policy
+  streams and an explicit legacy reproduction mode.
+- Added a bounded pilot runner, replay-verified paired analysis and the
+  [five-world experimental readout](experiments/genesis-1/PAIRED.md).
+  The comparison found no measurable advantage for adaptive links.
+- PR validation also covers pull requests into the laboratory branch.
+
 ### Local observation exchange
 
 - Added optional membership tracking and local representative selection to

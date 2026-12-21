@@ -15,12 +15,17 @@ export const arms = Object.freeze(Object.keys(policies));
 export const seeds = Object.freeze(["default", "s02", "s03", "s04", "s05"].map((s) => "genesis-1-" + s));
 
 /** Select by expected identity. No comparison.json or caller-supplied arm label is trusted. */
-export function expectedRun(seed, arm) {
+export function expectedConfig(seed, arm) {
   assert.ok(arms.includes(arm) && seeds.includes(seed), "Unexpected protocol arm or seed");
   const config = arm === "C" ? zeroCostConfig(DEFAULT_GENESIS_CONFIG) : structuredClone(DEFAULT_GENESIS_CONFIG);
   config.seed = config.taskStream.realizationSeed = seed;
   config.randomization = "paired-v2";
   config.ticks = 600;
+  return config;
+}
+
+export function expectedRun(seed, arm) {
+  const config = expectedConfig(seed, arm);
   const universeId = "U000" + (arms.indexOf(arm) + 1);
   return createRunManifest(config, universeId, { policyId: policies[arm] });
 }

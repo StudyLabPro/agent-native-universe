@@ -66,3 +66,67 @@ of five paired seeds, with nearest-rank 2.5% and 97.5% endpoints. These
 endpoints can be unstable with five worlds. The two-sided sign test
 conditions on non-ties, assuming independent fair signs under its null.
 Even five wins give p = 0.0625. The window analysis is descriptive.
+
+## Bounded execution and recovery
+
+The one-command pilot runs the same frozen manifests in isolated processes.
+It uses one cell per worker and a 900-second execution limit for each
+simulation and its verification together. Each successful cell immediately
+undergoes a full replay. The report is written only after all 25 checks.
+Progress and diagnostics use standard error. Use Linux, Node 22 or later
+and the build steps above.
+
+```sh
+node experiments/genesis-1/paired-pilot.mjs ./runs > report.json &&
+  cmp report.json experiments/genesis-1/paired-report.json
+```
+
+If a worker times out or exits, inspect its seed, arm, run ID and logs.
+Preserve the entire stopped evidence root. With the same code, dependency
+lock and inputs, choose a separate fresh directory and a read-only original.
+
+```sh
+node experiments/genesis-1/paired-pilot.mjs ./new-runs ./runs > recovered.json &&
+  cmp recovered.json experiments/genesis-1/paired-report.json
+```
+
+The second invocation fully replays completed original cells in place.
+It regenerates unfinished cells from genesis in the fresh directory and
+requires every earlier event byte to match the new prefix. Both roots are
+then needed to reproduce the report. Neither stale writer leases nor
+incomplete logs are deleted. A missing source manifest, conflicting
+attestation, ambiguous duplicate completion or mismatched prefix requires
+inspection. Do not pool runs made with different engine revisions.
+
+## Observed pilot
+
+The [machine-readable report](paired-report.json) was calculated from the
+engine at `29c012af004d59f267dba86a4894e597d0ceaf05` on Node 22.23.2.
+All 25 event streams were replayed and the final local attestations
+recomputed, covering 296,554 events. Each world matched its five task digests
+and withdrawal lists. Across five worlds each arm faced 6,015 tasks, of
+which 3,500 belonged to the fixed load window. The table reports accepted
+tasks, with p95 given as the range of per-world values in logical ticks.
+
+| Arm | Accepted | Success | Load window | Expired | Pending | p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A adaptive links | 5830 | 96.924% | 3432 | 69 | 116 | 9–13 |
+| C free actions | 5858 | 97.390% | 3459 | 42 | 115 | 10–13 |
+| D links suppressed | 5829 | 96.908% | 3431 | 71 | 115 | 10–14 |
+| E central dispatch | 5870 | 97.589% | 3500 | 0 | 145 | 14 |
+| F frozen roles | 4928 | 81.929% | 2846 | 649 | 438 | 24–25 |
+
+A minus D accepted counts were +4, +4, +25, −6 and −26. The mean
+difference was +0.0166 percentage points. The exploratory paired bootstrap
+interval was [−1.164, +1.214] percentage points and the two-sided sign
+test returned p = 1. Arm D wraps the same neutral policy, but its policy
+stream differs by arm. Assignment controls the world, not every policy
+draw. The pilot does not establish a benefit or equivalence. E completed
+every task in the load window with a higher p95 than A on all five seeds.
+
+One earlier worker stopped during tick 496 in arm C of the default world.
+The cause was not recoverable from the surviving data. No stale lease was
+removed. The fresh run matched all 4,652,185 bytes of the interrupted
+8,241-event prefix. The remaining 21 completed runs were reused only after
+checking the implementation, manifests and inputs. Four runs were executed
+in a separate evidence root and the full panel was replayed there.
