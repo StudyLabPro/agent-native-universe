@@ -16,6 +16,10 @@ export const LAB_ENGINE_VERSION = "genesis-logical-v1.1.0";
  * evidence lacked that binding and is refused rather than reinterpreted.
  */
 export const LAB_COGNITIVE_ENGINE_VERSION = "genesis-cognitive-v1.1.0";
+export const LAB_PAIRED_ENGINE_VERSION = "genesis-paired-v2.0.0";
+export function logicalEngineVersion(config: GenesisConfig): string {
+  return config.randomization === "paired-v2" ? LAB_PAIRED_ENGINE_VERSION : LAB_ENGINE_VERSION;
+}
 export const LAB_POLICY_ID = "neutral-backpressure-v1";
 /**
  * Control-arm policies (experiment plan §33). Registered here because the
@@ -78,7 +82,7 @@ export function assertLabManifestImplementation(manifest: RunManifest): void {
   }
   const cognitive = manifest.mode === "cognitive";
   const expectedEngine = cognitive ? LAB_COGNITIVE_ENGINE_VERSION : LAB_ENGINE_VERSION;
-  if (manifest.engineVersion !== expectedEngine) {
+  if (manifest.engineVersion !== expectedEngine && (cognitive || manifest.engineVersion !== LAB_PAIRED_ENGINE_VERSION)) {
     throw new Error(`Unsupported lab engineVersion ${manifest.engineVersion}; expected ${expectedEngine}`);
   }
   if (manifest.mode !== "logical" && !cognitive) {
@@ -123,6 +127,7 @@ export function createRunManifest(
   }
   const mode = options.mode ?? "logical";
   if (mode === "cognitive") {
+    if (config.randomization) throw new Error("Paired randomization requires logical mode");
     assertValidCognitionId(options.cognitionId as string);
   } else if (options.cognitionId !== undefined) {
     throw new Error("A logical run manifest must not carry a cognitionId");
@@ -132,7 +137,7 @@ export function createRunManifest(
   // collide with the logical run that shares its seed and config — nor with a
   // cognitive run that consulted a different model or consultation budget.
   const implementation = {
-    engineVersion: mode === "cognitive" ? LAB_COGNITIVE_ENGINE_VERSION : LAB_ENGINE_VERSION,
+    engineVersion: mode === "cognitive" ? LAB_COGNITIVE_ENGINE_VERSION : logicalEngineVersion(config),
     mode,
     policyId,
     taskGeneratorId: LAB_TASK_GENERATOR_ID,

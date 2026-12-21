@@ -34,6 +34,7 @@ import {
   PopulationRunPausedError,
   runPopulation,
 } from "./population.js";
+import { assertMatchedExposures } from "./randomization.js";
 import { ReplayEngine } from "./replay.js";
 import type { LogicalPolicy } from "./policy-schedule.js";
 import type { GenesisConfig, RunSummary } from "./types.js";
@@ -82,6 +83,7 @@ const GENESIS_OPTIONS = new Set([
   "universe-id",
 ]);
 const BASELINES_OPTIONS = new Set([
+  "design",
   "agents",
   "arms",
   "checkpoint-every",
@@ -418,17 +420,20 @@ async function executeBaselines(argv: readonly string[], io: LabCliIo): Promise<
     writeJson(io.stdout, {
       command: "baselines",
       status: "ok",
-      usage: "anu lab baselines [--data-dir PATH] [--arms A,C,D,E,F] [config overrides]",
+      usage: "anu lab baselines [--data-dir PATH] [--arms A,C,D,E,F] [--design paired-v2|legacy-v1] [config overrides]",
       arms: BASELINE_ARM_DESCRIPTIONS,
     });
     return;
   }
 
   const config = await configuredGenesis(options.values);
-  // Pin one task realization for the whole comparison: every arm faces
-  // byte-identical tasks and oracles, so metric gaps are attributable to the
-  // architecture rather than to each arm drawing its own task luck.
+  const design = options.values.get("design") ?? "paired-v2";
+  if (design === "paired-v2") config.randomization = design;
+  else if (design !== "legacy-v1" || config.randomization !== undefined) {
+    throw new CliUsageError("Use --design paired-v2 or legacy-v1 with a compatible config");
+  }
   config.taskStream.realizationSeed ??= config.seed;
+  validateGenesisConfig(config);
   const runsRoot = optionPath(options.values, "data-dir", DEFAULT_DATA_DIR);
   const arms = parseBaselineArmList(options.values.get("arms"));
   const shutdown = installRunAbortController();
@@ -452,10 +457,16 @@ async function executeBaselines(argv: readonly string[], io: LabCliIo): Promise<
       });
     }
 
+    const paired = design === "paired-v2";
+    if (paired) assertMatchedExposures(runs.map(({ summary }) => summary));
     const comparison = {
-      schemaVersion: 1,
+      schemaVersion: paired ? 2 : 1,
+      design,
+      realizationSeed: config.taskStream.realizationSeed,
       caveats: [
-        "All arms face one pinned task realization (taskStream.realizationSeed), so metric gaps are attributable to the architecture, not to per-arm task luck.",
+        paired
+          ? "All arms share one pinned task realization, withdrawals and slot priorities. Policy randomness remains arm-specific."
+          : "Legacy arms share a pinned task realization only. Retirements and resolution vary by arm.",
         "One run per arm: differences smaller than seed-to-seed variance are not interpretable. Compare across seeds before concluding.",
         "Arm F verification coverage is bounded by the observation physics: a tick producing more submissions than the public window (64) evicts the overflow before its only verifiable tick.",
       ],
@@ -470,6 +481,11 @@ async function executeBaselines(argv: readonly string[], io: LabCliIo): Promise<
         runId: run.summary.runId,
         configHash: run.configHash,
         metrics: run.summary.latestMetrics,
+        ...(paired ? {
+          exposure: run.summary.exposure,
+          finalEventHash: run.summary.finalEventHash,
+          finalStateHash: run.summary.finalStateHash,
+        } : {}),
       })),
       pareto: analysePopulation(runs.map((run) => run.summary)),
     };

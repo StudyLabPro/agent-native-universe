@@ -17,7 +17,8 @@ import {
 } from "./policy-schedule.js";
 import { PressureEngine } from "./pressure-engine.js";
 import { RESOURCE_KINDS, ResourcePhysics } from "./resource-physics.js";
-import { DeterministicRng } from "./rng.js";
+import type { DeterministicRng } from "./rng.js";
+import { experimentStreams, resolveOrder } from "./randomization.js";
 import { DeterministicTaskStream, taskStreamRng, type GeneratedTask } from "./task-stream.js";
 import {
   PPM,
@@ -171,17 +172,12 @@ export class LabProtocolVerifier {
     this.manifest = structuredClone(manifest);
     this.config = structuredClone(config);
     this.#genesisAgents = createGenesisAgents(config);
-    const rootRng = new DeterministicRng(hashValue({
-      domain: "agent-native-universe/lab/logical-universe/v1",
-      runId: manifest.runId,
-      universeId: manifest.universeId,
-      seed: config.seed,
-    }));
-    this.#tasks = new DeterministicTaskStream(config.taskStream, taskStreamRng(config.taskStream, rootRng));
+    const streams = experimentStreams(manifest, config);
+    this.#tasks = new DeterministicTaskStream(config.taskStream, taskStreamRng(config.taskStream, streams.root));
     this.#pressure = new PressureEngine(config.pressures);
-    this.#pressureRng = rootRng.fork("pressure");
-    this.#policyRng = rootRng.fork("policy");
-    this.#resolutionRng = rootRng.fork("resolution");
+    this.#pressureRng = streams.pressure;
+    this.#policyRng = streams.policy;
+    this.#resolutionRng = streams.resolution;
     this.#initialAgentTotals = multiplyResources(config.initialResources, config.agents);
     this.#cognitive = manifest.mode === "cognitive";
     this.#policy = this.#cognitive
@@ -491,7 +487,7 @@ export class LabProtocolVerifier {
       this.#policyRng,
     );
     this.#policyViolations = batch.violations;
-    this.#policyDecisions = this.#resolutionRng.fork(this.#currentTick).shuffle(batch.decisions);
+    this.#policyDecisions = resolveOrder(this.config, this.#resolutionRng, this.#currentTick, batch.decisions);
   }
 
   #takePayableDecision(event: LabEvent, state: WorldState): PolicyDecision {

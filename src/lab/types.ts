@@ -84,6 +84,8 @@ export interface GenesisConfig {
   treasuryResources: ResourceVector;
   acceptedTaskReward: ResourceVector;
   costs: Record<PrimitiveActionType, ResourceVector>;
+  /** Absent for historical run-bound streams. */
+  randomization?: "paired-v2";
   taskStream: TaskStreamConfig;
   pressures: PressureSpec[];
 }
@@ -481,6 +483,7 @@ export interface RunSummary {
   finalStateHash: string;
   finalEventHash: string;
   latestMetrics: MetricsSnapshot;
+  exposure?: { tasksHash: string; retired: Array<{ id: string; tick: number }> };
 }
 
 /**

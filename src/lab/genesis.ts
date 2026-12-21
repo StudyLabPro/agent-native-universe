@@ -1,4 +1,5 @@
 import { EvidenceConflictError, EvidenceStore } from "./artifacts.js";
+import { pairedExposure } from "./randomization.js";
 import { hashValue } from "./canonical.js";
 import { validateGenesisConfig } from "./config.js";
 import { createRunEvidenceAttestation } from "./evidence-attestation.js";
@@ -223,6 +224,7 @@ async function createSummary(
     finalStateHash: replay.stateHash,
     finalEventHash: replay.finalEventHash,
     latestMetrics: structuredClone(latestMetrics),
+    ...pairedExposure(config, replay.state),
   };
 }
 

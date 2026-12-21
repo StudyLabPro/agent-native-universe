@@ -10,7 +10,7 @@ import { createLabEvent } from "./events.js";
 import { deterministicId } from "./ids.js";
 import {
   LAB_COGNITIVE_ENGINE_VERSION,
-  LAB_ENGINE_VERSION,
+  logicalEngineVersion,
   LAB_POLICY_ID,
   LAB_TASK_GENERATOR_ID,
   createRunManifest,
@@ -26,7 +26,8 @@ import {
 import { PressureEngine } from "./pressure-engine.js";
 import { initialWorldState, prepareWorldEventTransition } from "./reducer.js";
 import { RESOURCE_KINDS, ResourcePhysics } from "./resource-physics.js";
-import { DeterministicRng } from "./rng.js";
+import type { DeterministicRng } from "./rng.js";
+import { experimentStreams, resolveOrder } from "./randomization.js";
 import { DeterministicTaskStream, taskStreamRng } from "./task-stream.js";
 import {
   LAB_SCHEMA_VERSION,
@@ -101,7 +102,7 @@ export class LogicalUniverse {
     validateGenesisConfig(config);
     if (manifest.schemaVersion !== LAB_SCHEMA_VERSION) throw new Error("Manifest schema does not match the lab");
     const cognitiveMode = manifest.mode === "cognitive";
-    const expectedEngine = cognitiveMode ? LAB_COGNITIVE_ENGINE_VERSION : LAB_ENGINE_VERSION;
+    const expectedEngine = cognitiveMode ? LAB_COGNITIVE_ENGINE_VERSION : logicalEngineVersion(config);
     if (
       manifest.engineVersion !== expectedEngine
       || (manifest.mode !== "logical" && !cognitiveMode)
@@ -146,17 +147,12 @@ export class LogicalUniverse {
     this.#cognition = options.cognition;
     this.#onMetrics = options.onMetrics;
     this.#onCheckpoint = options.onCheckpoint;
-    const rootRng = new DeterministicRng(hashValue({
-      domain: "agent-native-universe/lab/logical-universe/v1",
-      runId: manifest.runId,
-      universeId: manifest.universeId,
-      seed: config.seed,
-    }));
-    this.#taskStream = new DeterministicTaskStream(config.taskStream, taskStreamRng(config.taskStream, rootRng));
+    const streams = experimentStreams(manifest, config);
+    this.#taskStream = new DeterministicTaskStream(config.taskStream, taskStreamRng(config.taskStream, streams.root));
     this.#pressure = new PressureEngine(config.pressures);
-    this.#policyRng = rootRng.fork("policy");
-    this.#pressureRng = rootRng.fork("pressure");
-    this.#resolutionRng = rootRng.fork("resolution");
+    this.#policyRng = streams.policy;
+    this.#pressureRng = streams.pressure;
+    this.#resolutionRng = streams.resolution;
     this.#world = initialWorldState(manifest);
     this.#initialAgentTotals = multiplyResources(config.initialResources, config.agents);
     if (options.resumeFrom !== undefined) this.#restore(options.resumeFrom);
@@ -300,7 +296,7 @@ export class LogicalUniverse {
       await this.#consultCognition(tick);
       const decisions = await this.#decide(tick);
       const pendingEvaluation: string[] = [];
-      const ordered = this.#resolutionRng.fork(tick).shuffle(decisions);
+      const ordered = resolveOrder(this.config, this.#resolutionRng, tick, decisions);
       for (const decision of ordered) await this.#resolve(decision, tick, pendingEvaluation);
       await this.#evaluate(pendingEvaluation, tick);
 

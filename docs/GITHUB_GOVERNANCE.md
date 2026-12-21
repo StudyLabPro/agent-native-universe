@@ -4,7 +4,7 @@ The repository uses one pull-request validation boundary and keeps expensive dep
 
 ## Ready pull requests
 
-`.github/workflows/ci.yml` runs only for pull requests targeting `master`. Draft pull requests skip runner work, and a newer commit cancels the stale run for the same pull request. The workflow classifies the changed paths before installing dependencies:
+`.github/workflows/ci.yml` runs only for pull requests targeting `laboratory` or `master`. Draft pull requests skip runner work, and a newer commit cancels the stale run for the same pull request. The workflow classifies the changed paths before installing dependencies:
 
 - runtime, tests, package metadata, validation data, and experiment code run the Node.js 22 test universe;
 - container inputs run the fail-closed Compose configuration check and production image build;

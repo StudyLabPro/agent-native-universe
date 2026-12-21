@@ -127,6 +127,12 @@ export function validateGenesisConfig(config: GenesisConfig): void {
       throw new Error("taskStream.realizationSeed must be a non-empty string of at most 128 characters");
     }
   }
+  if (config.randomization !== undefined) {
+    if (config.randomization !== "paired-v2") throw new Error("Unsupported Genesis randomization");
+    if (config.taskStream.realizationSeed === undefined) {
+      throw new Error("paired-v2 requires taskStream.realizationSeed");
+    }
+  }
   validateResources(config.initialResources, "initialResources");
   validateResources(config.treasuryResources, "treasuryResources");
   validateResources(config.acceptedTaskReward, "acceptedTaskReward");

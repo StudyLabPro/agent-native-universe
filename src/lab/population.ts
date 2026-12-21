@@ -22,7 +22,7 @@ import {
 } from "./genesis.js";
 import {
   createRunManifest,
-  LAB_ENGINE_VERSION,
+  logicalEngineVersion,
   LAB_POLICY_ID,
   LAB_TASK_GENERATOR_ID,
   populationSeed,
@@ -320,7 +320,7 @@ export function createPopulationId(config: GenesisConfig, universes: number): st
     domain: "agent-native-universe/lab/population-identity/v1",
     populationProtocolId: LAB_POPULATION_PROTOCOL_ID,
     implementation: {
-      engineVersion: LAB_ENGINE_VERSION,
+      engineVersion: logicalEngineVersion(config),
       policyId: LAB_POLICY_ID,
       taskGeneratorId: LAB_TASK_GENERATOR_ID,
     },
