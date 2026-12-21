@@ -96,6 +96,32 @@ transfers. On the chain above, identical grids produce message counts of
 `npm run build && node --test test/observation-exchange.test.mjs` to compare
 local membership and leaders against shortest paths on all 64 possible graphs.
 
+#### Conflicting observations and corrections
+
+Use `exchangeEvidence` when two agents can disagree. Each observation carries
+its source, cell and version. A source can withdraw a report by sending a
+higher version with value `0`. Agents forward observations only. They leave
+unresolved cells at zero and mark conflicts separately.
+
+```js
+import { exchangeEvidence } from "agent-native-universe";
+
+const trace = await exchangeEvidence({
+  events: [
+    { source: 0, cell: 3, version: 1, value: -1 },
+    { source: 1, cell: 3, version: 1, value: 1 }
+  ],
+  edges: [[0, 1]], rounds: 4,
+  arrivals: [[], [{ source: 1, cell: 3, version: 2, value: 0 }]]
+});
+console.log(trace.states.map(r => r[0][3])); // [-1, 0, -1, -1, -1]
+console.log(trace.conflicts[1]); // [[3], [3], [], []]
+console.log(trace.bytes); // [42, 53, 21, 0]
+```
+
+The [protocol and trace format](docs/EVIDENCE_EXCHANGE.md) explain which
+bytes count, how stale reports are handled and what peer callbacks can see.
+
 ### Autonomous encrypted mesh
 
 The `agent-native-universe/autonomous` entrypoint adds the missing end-to-end connections:

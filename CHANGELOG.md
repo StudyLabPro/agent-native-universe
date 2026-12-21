@@ -5,6 +5,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Versioned local evidence
+
+- Added [`exchangeEvidence`](docs/EVIDENCE_EXCHANGE.md) for source-specific
+  corrections, withdrawals, explicit conflicts and UTF-8 delta accounting.
+  The `exchangeObservations` API remains unchanged.
+- Restricted `peer` in boundary and protocol review callbacks to `PeerView`.
+  Consumers that used the full peer snapshot must explicitly share the
+  required data on the link.
+
 ### Genesis-1 paired controls
 
 - Baselines now share world randomness across arms with independent policy

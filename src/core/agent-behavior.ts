@@ -15,15 +15,18 @@ export interface OfferContext {
   offer: ConnectionOffer;
 }
 
+/** The remote party exposes only its public identity and the projection already on this link. */
+export type PeerView = Pick<NanoAgentSnapshot, "id" | "lifecycle" | "exposedState">;
+
 export interface BoundaryContext {
   self: NanoAgentSnapshot;
-  peer: NanoAgentSnapshot;
+  peer: PeerView;
   link: LinkSnapshot;
 }
 
 export interface ProtocolReviewContext {
   self: NanoAgentSnapshot;
-  peer: NanoAgentSnapshot;
+  peer: PeerView;
   link: LinkSnapshot;
 }
 
