@@ -5,6 +5,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Genesis-1 scheduling
+
+- Added [six matched queue conditions](experiments/genesis-1/VISIBILITY.md)
+  with per-agent visibility, charged referrals, report-based dispatch and
+  a reproducible seed-paired comparison.
+- New queue runs hold one pinned event log descriptor across the simulation
+  and check its identity before replay. Historical policies retain their
+  original observation and recording paths.
+
 ### Genesis-1 paired controls
 
 - Baselines now share world randomness across arms with independent policy

@@ -64,3 +64,43 @@ all of the following under partial visibility.
 Otherwise do not recommend adding peer forwarding. Costs are conditional
 on this arrival process and referral schedule. These simulations cannot
 establish a benefit on a deployed network.
+
+## Reproduction
+
+On Linux with Node.js 22 or later, start from a clean checkout of the
+revision containing the readout. Use an empty writable directory for
+the evidence. The second argument sets the number of concurrent isolated
+cells, from 1 to 12. It never changes row order or seed selection.
+
+```sh
+set -e
+npm ci --ignore-scripts
+npm run build
+root=$(mktemp -d)
+node experiments/genesis-1/visibility-panel.mjs "$root" 2 run > "$root/rows.json"
+node experiments/genesis-1/visibility-analysis.mjs "$root/rows.json" > "$root/report.json"
+cmp "$root/report.json" experiments/genesis-1/visibility-report.json
+```
+
+To audit an existing run root, replace `run` with `verify` and use a
+fresh output file. Every cell must pass protocol replay, summary and
+metrics verification and a local attestation check. A fresh simulation
+also checks the live state against replay before writing the summary.
+The verified per-cell rows are an intermediate product. A JSON file by
+itself cannot establish event provenance. The analysis requires all 180
+expected identities and verifies that arrival fingerprints and actual
+retirements agree within each seed.
+
+A cell timeout or nonzero exit invalidates the panel. Keep the run root
+for inspection. A fully attested cell is replayed on restart. An interrupted
+policy run has no resumable checkpoint. Preserve it and rerun the panel in
+a new empty directory.
+
+The report includes individual counts, task and event digests, local
+commitments and cumulative cost curves sampled every 25 ticks.
+`accepted` means a task accepted by the evaluator within both its deadline
+and the run. `messages` counts all sends, disaggregated in `counts`.
+`pending` counts tasks unresolved at cutoff, including tasks whose
+deadlines extend past tick 600. The confidence interval describes seed
+variation within this fixed Genesis workload. A commitment binds the
+local evidence without certifying an independent replication.

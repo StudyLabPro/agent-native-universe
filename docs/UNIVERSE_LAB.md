@@ -256,6 +256,16 @@ that validates the collapse arithmetic quantitatively — live in
 [`experiments/genesis-1/BASELINES.md`](../experiments/genesis-1/BASELINES.md),
 together with the analysis scripts that produced the tables.
 
+### Matched scheduling with partial visibility
+
+The [visibility experiment](../experiments/genesis-1/VISIBILITY.md) uses
+six new manifest-bound policies on paired-v2. Four initial witnesses or
+the whole roster receive each task. The same projection governs the live
+scheduler and the protocol verifier. Policies use paid point-to-point sends
+on a common mesh. The experiment compares peer forwarding, direct claims and
+dispatch by a worker that only assigns reported tasks. The earlier A, D and
+E policies remain available with their original semantics.
+
 ## Commands
 
 Build first, then use either the package binary or the dedicated runner:
