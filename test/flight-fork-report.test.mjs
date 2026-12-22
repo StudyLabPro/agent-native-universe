@@ -29,3 +29,13 @@ test("a reused run, shifted scene, free send, missing branch or late submission 
     assert.throws(() => analyse(copy));
   }
 });
+
+test("the additional local control must perform exactly the queried branch work on the same scenes", async () => {
+  const { compare } = await import("../experiments/flight-fork/matched.mjs");
+  const extra = JSON.parse(await readFile(new URL("../experiments/flight-fork/matched.json", import.meta.url)));
+  assert.deepEqual(compare(report, extra.rows), extra);
+  assert.equal(extra.three.savedVsRequest, report.three.arms.request.messages);
+  assert.equal(extra.two.credits, extra.three.credits);
+  extra.rows[0].tested = "7".repeat(40);
+  assert.throws(() => compare(report, extra.rows));
+});

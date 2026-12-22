@@ -256,6 +256,17 @@ that validates the collapse arithmetic quantitatively — live in
 [`experiments/genesis-1/BASELINES.md`](../experiments/genesis-1/BASELINES.md),
 together with the analysis scripts that produced the tables.
 
+### Flight branches and deadlines
+
+The [flight-fork study](../experiments/flight-fork/README.md) uses
+`taskStream.flight` with identical initial offsets and motion tables
+for all three agents. The reader scores the straight course. A bird and
+a drone specialist can return their own minimum separations after a paid
+request or on seeing the shared frame. Each assessment incurs a reason
+and a store action. The coordinator submits its selected option through
+the ordinary claim, execute and submit pipeline. The engine expires late
+tasks and the verifier checks all paid stores against deterministic decisions.
+
 ### Paid sensor queries
 
 The [neighbor-query experiment](../experiments/neighbor-query/README.md)

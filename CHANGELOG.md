@@ -5,6 +5,14 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Flight decisions
+
+- Added [three-branch comparisons](experiments/flight-fork/README.md)
+  with real Genesis deadlines. A matched local control reproduced all
+  preferred options for fewer credits than either distributed strategy.
+- Protocol replay now verifies stored branch evidence against the original
+  decision, including the actor, memory key and complete stored value.
+
 ### Neighbor measurements
 
 - Added [paired queries for masked recognition](experiments/neighbor-query/README.md).
