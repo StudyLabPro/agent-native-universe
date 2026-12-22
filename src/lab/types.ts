@@ -58,7 +58,14 @@ export interface RecognitionPanel {
   samples: Array<{ cue: string; mask: string; blocks: string[]; label: number }>;
 }
 
+/** Relative bird-minus-drone tracks in micrometres, with scene offsets in millimetres. */
+export interface FlightPanel {
+  profiles: number[][];
+  scenes: number[][];
+}
+
 export interface TaskStreamConfig {
+  flight?: FlightPanel;
   recognition?: RecognitionPanel;
   families: TaskFamily[];
   tasksPerTick: number;
@@ -302,6 +309,8 @@ export interface MessageObservation {
 }
 
 export interface Observation {
+  /** The same public motion model for all flight agents. No oracle scores. */
+  flightProfiles?: number[][];
   /** One peer's measurements, available only after a delivered query. */
   readings?: Array<{ taskId: string; values: string }>;
   /** Only designated initial witnesses receive a one-recipient routing opportunity. */

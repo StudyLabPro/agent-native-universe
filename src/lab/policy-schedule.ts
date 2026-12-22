@@ -48,10 +48,11 @@ export function decidePolicyTick(
   policyRng: NeutralPolicyRandomSource,
   realizationSeed?: string,
   recognition?: RecognitionPanel,
+  flightProfiles?: number[][],
 ): PolicyDecisionBatch {
   const queue = QUEUE_POLICY_IDS.includes(policy.id);
   if (queue && !realizationSeed) throw new Error("Queue policy missing the world seed");
-  const frame = createObservationFrame(snapshot, tick, queue || recognition !== undefined);
+  const frame = createObservationFrame(snapshot, tick, queue || recognition !== undefined || flightProfiles !== undefined);
   const project = queue ? queueViews(frame, snapshot, realizationSeed!, policy.id) : undefined;
   const agentIds = [...frame.activeAgentIds].sort(compareCodeUnits);
   const policyAgents = new Map(agentIds.map((agentId) => [
@@ -67,6 +68,7 @@ export function decidePolicyTick(
     const observation = observeWorldFromFrame(projection?.frame ?? frame, agentId);
     if (projection) observation.routes = projection.routes;
     if (recognition) attachReadings(observation, recognition, snapshot, agentIds);
+    if (flightProfiles) observation.flightProfiles = flightProfiles;
     observations.push(observation);
     try {
       const actions = policy.decide(

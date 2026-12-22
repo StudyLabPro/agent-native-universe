@@ -464,6 +464,7 @@ export class LogicalUniverse {
     const batch = decidePolicyTick(
       this.#world, tick, this.#policy, this.#policyRng, this.config.taskStream.realizationSeed,
       this.config.taskStream.recognition,
+      this.config.taskStream.flight?.profiles,
     );
     this.#observations = batch.observations;
     for (const violation of batch.violations) {

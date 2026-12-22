@@ -35,10 +35,13 @@ import {
   BASELINE_FIXED_ROLES_ID,
   BASELINE_NO_LINKS_ID,
   LAB_POLICY_ID,
+  FLIGHT_POLICY_IDS,
+  QUEUE_POLICY_IDS,
+  QUERY_POLICY_IDS,
 } from "./manifest.js";
 import { NeighborQueryPolicy } from "./neighbor-query.js";
 import { QueuePolicy } from "./queue-policy.js";
-import { QUEUE_POLICY_IDS, QUERY_POLICY_IDS } from "./manifest.js";
+import { FlightPolicy } from "./flight-policy.js";
 import { NeutralPolicy, solveTask } from "./neutral-policy.js";
 import type { NeutralPolicyRandomSource } from "./neutral-policy.js";
 import type { LogicalPolicy } from "./policy-schedule.js";
@@ -60,6 +63,7 @@ import type {
  * checked, not trusted. Unknown identities fail closed.
  */
 export function createLogicalPolicyById(policyId: string): LogicalPolicy {
+  if (FLIGHT_POLICY_IDS.includes(policyId)) return new FlightPolicy(policyId);
   if (QUERY_POLICY_IDS.includes(policyId)) return new NeighborQueryPolicy(policyId);
   if (QUEUE_POLICY_IDS.includes(policyId)) return new QueuePolicy(policyId);
   switch (policyId) {

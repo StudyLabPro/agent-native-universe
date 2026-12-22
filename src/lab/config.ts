@@ -1,3 +1,4 @@
+import { validateFlight } from "./flight.js";
 import { validateRecognition } from "./recognition.js";
 import { readFile } from "node:fs/promises";
 import {
@@ -134,6 +135,7 @@ export function validateGenesisConfig(config: GenesisConfig): void {
       throw new Error("paired-v2 requires taskStream.realizationSeed");
     }
   }
+  if (config.taskStream.flight !== undefined) validateFlight(config);
   if (config.taskStream.recognition !== undefined) validateRecognition(config);
   validateResources(config.initialResources, "initialResources");
   validateResources(config.treasuryResources, "treasuryResources");

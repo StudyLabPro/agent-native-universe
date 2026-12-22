@@ -36,12 +36,16 @@ export const QUEUE_POLICY_IDS = Object.freeze([
 export const QUERY_POLICY_IDS = Object.freeze([
   "query-independent-v1", "query-targeted-v1", "query-random-v1",
 ]);
+export const FLIGHT_POLICY_IDS = Object.freeze([
+  "flight-local-v1", "flight-exhaustive-v1", "flight-request-v1", "flight-adaptive-v1",
+]);
 export const LAB_BASELINE_POLICY_IDS: readonly string[] = Object.freeze([
   BASELINE_CENTRAL_DISPATCH_ID,
   BASELINE_FIXED_ROLES_ID,
   BASELINE_NO_LINKS_ID,
   ...QUEUE_POLICY_IDS,
   ...QUERY_POLICY_IDS,
+  ...FLIGHT_POLICY_IDS,
 ]);
 /** `cohort-a-…` through `cohort-c-…`, as built by `CohortPolicy`. */
 const COHORT_POLICY_PATTERN = /^cohort-[abc]-neutral-backpressure-v1$/;
@@ -133,6 +137,9 @@ export function createRunManifest(
   const policyId = options.policyId ?? LAB_POLICY_ID;
   if (typeof policyId !== "string" || policyId.length === 0 || policyId.length > 128) {
     throw new Error("Policy id must be a non-empty string of at most 128 characters");
+  }
+  if (FLIGHT_POLICY_IDS.includes(policyId) !== (config.taskStream.flight !== undefined)) {
+    throw new Error("Flight policies and trajectory panels require each other");
   }
   if (QUERY_POLICY_IDS.includes(policyId) !== (config.taskStream.recognition !== undefined)) {
     throw new Error("Neighbor query policies and recognition panels require each other");

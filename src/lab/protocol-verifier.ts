@@ -487,6 +487,7 @@ export class LabProtocolVerifier {
       this.#policyRng,
       this.config.taskStream.realizationSeed,
       this.config.taskStream.recognition,
+      this.config.taskStream.flight?.profiles,
     );
     this.#policyViolations = batch.violations;
     this.#policyDecisions = resolveOrder(this.config, this.#resolutionRng, this.#currentTick, batch.decisions);
@@ -638,6 +639,18 @@ export class LabProtocolVerifier {
           event,
           this.#fail.bind(this),
           "claimTask outcome",
+        );
+        return;
+      case "store":
+        if (event.type !== "memory.stored" || event.targetId !== undefined) {
+          this.#fail(event, "store outcome differs from its deterministic decision");
+        }
+        assertExact(
+          event.data,
+          { agentId: actorId, action: "store", key: decision.action.key, value: decision.action.value },
+          event,
+          this.#fail.bind(this),
+          "store outcome",
         );
         return;
       case "execute":
