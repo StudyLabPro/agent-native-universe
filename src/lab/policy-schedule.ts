@@ -1,3 +1,5 @@
+import { QUEUE_POLICY_IDS } from "./manifest.js";
+import { queueViews } from "./queue-policy.js";
 import { compareCodeUnits } from "./canonical.js";
 import { createObservationFrame, observeWorldFromFrame } from "./environment.js";
 import type { NeutralPolicyRandomSource } from "./neutral-policy.js";
@@ -42,8 +44,12 @@ export function decidePolicyTick(
   tick: number,
   policy: LogicalPolicy,
   policyRng: NeutralPolicyRandomSource,
+  realizationSeed?: string,
 ): PolicyDecisionBatch {
-  const frame = createObservationFrame(snapshot, tick);
+  const queue = QUEUE_POLICY_IDS.includes(policy.id);
+  if (queue && !realizationSeed) throw new Error("Queue policy missing the world seed");
+  const frame = createObservationFrame(snapshot, tick, queue);
+  const project = queue ? queueViews(frame, snapshot, realizationSeed!, policy.id) : undefined;
   const agentIds = [...frame.activeAgentIds].sort(compareCodeUnits);
   const policyAgents = new Map(agentIds.map((agentId) => [
     agentId,
@@ -54,7 +60,9 @@ export function decidePolicyTick(
   const violations: DeferredPolicyViolation[] = [];
 
   for (const agentId of agentIds) {
-    const observation = observeWorldFromFrame(frame, agentId);
+    const projection = project?.(agentId);
+    const observation = observeWorldFromFrame(projection?.frame ?? frame, agentId);
+    if (projection) observation.routes = projection.routes;
     observations.push(observation);
     try {
       const actions = policy.decide(

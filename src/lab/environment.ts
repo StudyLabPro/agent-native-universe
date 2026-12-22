@@ -67,6 +67,7 @@ export function observeWorld(state: WorldState, agentId: string, observationTick
 export function createObservationFrame(
   state: WorldState,
   observationTick = state.tick,
+  queueOnly = false,
 ): ObservationFrame {
   validateObservationTick(state, observationTick);
 
@@ -98,7 +99,7 @@ export function createObservationFrame(
       cost: { ...capability.cost },
     }));
 
-  const publicSubmissions = state.submissionOrder
+  const publicSubmissions = queueOnly ? [] : state.submissionOrder
     .slice(-PUBLIC_SUBMISSION_WINDOW)
     .map((submissionId) => requireSubmission(state, submissionId))
     .map((submission): SubmissionObservation => ({

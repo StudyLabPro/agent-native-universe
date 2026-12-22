@@ -295,6 +295,8 @@ export interface MessageObservation {
 }
 
 export interface Observation {
+  /** Only designated initial witnesses receive a one-recipient routing opportunity. */
+  routes?: Array<{ kind: "report" | "referral"; taskId: string; targetId: string }>;
   tick: number;
   agentId: string;
   resources: ResourceVector;

@@ -461,7 +461,9 @@ export class LogicalUniverse {
     // The world cannot change during this phase: policies only receive cloned,
     // frozen agent/observation values, and policy failures are committed after
     // every agent has observed the same snapshot.
-    const batch = decidePolicyTick(this.#world, tick, this.#policy, this.#policyRng);
+    const batch = decidePolicyTick(
+      this.#world, tick, this.#policy, this.#policyRng, this.config.taskStream.realizationSeed,
+    );
     this.#observations = batch.observations;
     for (const violation of batch.violations) {
       await this.#violation(violation.actorId, "reason", violation.reason, tick);

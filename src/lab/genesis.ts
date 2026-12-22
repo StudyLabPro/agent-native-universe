@@ -7,7 +7,7 @@ import { writeFinalAttestationInternal } from "./evidence-attestation-storage.js
 import { createLogicalPolicyById } from "./baselines.js";
 import { CohortPolicy, type CognitionPort } from "./cognition.js";
 import type { LogicalPolicy } from "./policy-schedule.js";
-import { createRunManifest } from "./manifest.js";
+import { createRunManifest, QUEUE_POLICY_IDS } from "./manifest.js";
 import { NeutralPolicy } from "./neutral-policy.js";
 import { ReplayEngine, type ReplayResult } from "./replay.js";
 import {
@@ -112,7 +112,9 @@ export async function runGenesis(options: GenesisRunOptions): Promise<RunSummary
       onCheckpoint: (checkpoint) => evidence.writeCheckpoint(checkpoint),
       ...(recovery.kind === "checkpoint" ? { resumeFrom: recovery.checkpoint } : {}),
     });
-    const liveState = await universe.run(options.signal);
+    const liveState = QUEUE_POLICY_IDS.includes(manifest.policyId)
+      ? await evidence.events.withAppendSession(() => universe.run(options.signal))
+      : await universe.run(options.signal);
     await evidence.flush();
     if (!liveState.completed) {
       throw new GenesisRunPausedError(manifest.runId, manifest.universeId, liveState.tick);

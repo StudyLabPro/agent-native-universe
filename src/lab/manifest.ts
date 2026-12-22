@@ -29,10 +29,15 @@ export const LAB_POLICY_ID = "neutral-backpressure-v1";
 export const BASELINE_CENTRAL_DISPATCH_ID = "baseline-central-dispatch-v1";
 export const BASELINE_FIXED_ROLES_ID = "baseline-fixed-roles-v1";
 export const BASELINE_NO_LINKS_ID = "baseline-no-links-v1";
+export const QUEUE_POLICY_IDS = Object.freeze([
+  "queue-independent-partial-v1", "queue-peer-partial-v1", "queue-central-partial-v1",
+  "queue-independent-full-v1", "queue-peer-full-v1", "queue-central-full-v1",
+]);
 export const LAB_BASELINE_POLICY_IDS: readonly string[] = Object.freeze([
   BASELINE_CENTRAL_DISPATCH_ID,
   BASELINE_FIXED_ROLES_ID,
   BASELINE_NO_LINKS_ID,
+  ...QUEUE_POLICY_IDS,
 ]);
 /** `cohort-a-…` through `cohort-c-…`, as built by `CohortPolicy`. */
 const COHORT_POLICY_PATTERN = /^cohort-[abc]-neutral-backpressure-v1$/;
@@ -124,6 +129,9 @@ export function createRunManifest(
   const policyId = options.policyId ?? LAB_POLICY_ID;
   if (typeof policyId !== "string" || policyId.length === 0 || policyId.length > 128) {
     throw new Error("Policy id must be a non-empty string of at most 128 characters");
+  }
+  if (QUEUE_POLICY_IDS.includes(policyId) && (config.randomization !== "paired-v2" || config.agents !== 16)) {
+    throw new Error("Queue policies require paired-v2 with 16 agents");
   }
   const mode = options.mode ?? "logical";
   if (mode === "cognitive") {

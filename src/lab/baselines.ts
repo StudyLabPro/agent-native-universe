@@ -36,6 +36,8 @@ import {
   BASELINE_NO_LINKS_ID,
   LAB_POLICY_ID,
 } from "./manifest.js";
+import { QueuePolicy } from "./queue-policy.js";
+import { QUEUE_POLICY_IDS } from "./manifest.js";
 import { NeutralPolicy, solveTask } from "./neutral-policy.js";
 import type { NeutralPolicyRandomSource } from "./neutral-policy.js";
 import type { LogicalPolicy } from "./policy-schedule.js";
@@ -57,6 +59,7 @@ import type {
  * checked, not trusted. Unknown identities fail closed.
  */
 export function createLogicalPolicyById(policyId: string): LogicalPolicy {
+  if (QUEUE_POLICY_IDS.includes(policyId)) return new QueuePolicy(policyId);
   switch (policyId) {
     case LAB_POLICY_ID:
       return new NeutralPolicy();
