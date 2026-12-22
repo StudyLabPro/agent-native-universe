@@ -256,6 +256,17 @@ that validates the collapse arithmetic quantitatively — live in
 [`experiments/genesis-1/BASELINES.md`](../experiments/genesis-1/BASELINES.md),
 together with the analysis scripts that produced the tables.
 
+### Paid sensor queries
+
+The [neighbor-query experiment](../experiments/neighbor-query/README.md)
+uses a finite `taskStream.recognition` panel for `memory_recall` in four-agent
+paired worlds. The configuration binds all templates, masks and source
+labels. Only the masked cue and ownership map are exposed to the reader.
+A delivered request gives one peer a local measurement, and its paid reply
+becomes visible to the reader on the following tick. Three manifest-bound
+policies implement independent, targeted and random decisions. Standard
+Genesis logs, physical costs, protocol replay and evidence checks apply.
+
 ### Matched scheduling with partial visibility
 
 The [visibility experiment](../experiments/genesis-1/VISIBILITY.md) uses

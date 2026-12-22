@@ -5,6 +5,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Neighbor measurements
+
+- Added [paired queries for masked recognition](experiments/neighbor-query/README.md).
+  Both messaging policies improved timely decisions at three ticks. Selecting
+  peers by template disagreement failed to beat random querying on fresh data.
+
 ### Genesis-1 scheduling
 
 - Added [six matched queue conditions](experiments/genesis-1/VISIBILITY.md)
