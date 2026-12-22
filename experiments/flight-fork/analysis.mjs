@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { DeterministicRng, FLIGHT_POLICY_IDS } from "../../dist/lab/index.js";
+import { DeterministicRng, PRIMARY_FLIGHT_POLICY_IDS } from "../../dist/lab/index.js";
 import { chooseFlight, clearanceSquared } from "../../dist/lab/flight.js";
 import { revision, seeds, shifts, sourceDigest } from "./scenes.mjs";
 
-const names = FLIGHT_POLICY_IDS.map((id) => id.split("-")[1]);
+const names = PRIMARY_FLIGHT_POLICY_IDS.map((id) => id.split("-")[1]);
 const sum = (values) => values.reduce((s, v) => s + v, 0);
 const encode = (id) => id < 0 ? "-" : String(id);
 const n = 100_000;

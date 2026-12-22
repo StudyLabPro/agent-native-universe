@@ -36,9 +36,10 @@ export const QUEUE_POLICY_IDS = Object.freeze([
 export const QUERY_POLICY_IDS = Object.freeze([
   "query-independent-v1", "query-targeted-v1", "query-random-v1",
 ]);
-export const FLIGHT_POLICY_IDS = Object.freeze([
+export const PRIMARY_FLIGHT_POLICY_IDS = Object.freeze([
   "flight-local-v1", "flight-exhaustive-v1", "flight-request-v1", "flight-adaptive-v1",
 ]);
+export const FLIGHT_POLICY_IDS = Object.freeze([...PRIMARY_FLIGHT_POLICY_IDS, "flight-matched-v1"]);
 export const LAB_BASELINE_POLICY_IDS: readonly string[] = Object.freeze([
   BASELINE_CENTRAL_DISPATCH_ID,
   BASELINE_FIXED_ROLES_ID,

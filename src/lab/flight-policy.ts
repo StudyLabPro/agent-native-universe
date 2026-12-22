@@ -60,7 +60,7 @@ export class FlightPolicy implements LogicalPolicy {
       if (age === 0) {
         actions.push({ type: "claimTask", taskId });
         const hold = measure(actions, profiles, taskId, shift, 0);
-        if (this.id === "flight-exhaustive-v1") {
+        if (this.id === "flight-exhaustive-v1" || (this.id === "flight-matched-v1" && hold < clearanceSquared)) {
           for (const move of [1, 2]) measure(actions, profiles, taskId, shift, move);
         } else if (hold < clearanceSquared && !push) {
           if (distributed) {

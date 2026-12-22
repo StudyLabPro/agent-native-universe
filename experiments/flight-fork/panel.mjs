@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import {
-  FLIGHT_POLICY_IDS, EvidenceStore, NeutralPolicy, createLogicalPolicyById,
+  PRIMARY_FLIGHT_POLICY_IDS, EvidenceStore, NeutralPolicy, createLogicalPolicyById,
   createRunEvidenceAttestation, runGenesis, verifyCompletedRunEvidence, hashValue,
 } from "../../dist/lab/index.js";
 import { closestSample, chooseFlight } from "../../dist/lab/flight.js";
@@ -9,7 +9,7 @@ import { cell, loadFlight, refined, revision, sampleMotion, seeds, shifts, sourc
 
 const encode = (choice) => choice === -1 ? "-" : String(choice);
 
-async function runCell(spec, root, mode) {
+export async function runCell(spec, root, mode) {
   const { manifest, config } = spec;
   const { universeId, experimentId, runId, policyId, configHash } = manifest;
   if (mode === "run") {
@@ -99,7 +99,7 @@ async function run(repo, root, mode) {
     const profiles = sampleMotion(portal, deadline);
     for (const seed of seeds) {
       const scenes = shifts(seed);
-      const runs = await Promise.all(FLIGHT_POLICY_IDS.map((id) => runCell(cell(seed, profiles, scenes, deadline, id), root, mode)));
+      const runs = await Promise.all(PRIMARY_FLIGHT_POLICY_IDS.map((id) => runCell(cell(seed, profiles, scenes, deadline, id), root, mode)));
       assert.equal(new Set(runs.map((r) => r.tasksHash)).size, 1);
       assert.equal(new Set(runs.map((r) => r.configHash)).size, 1);
       const grid = scenes.map((s) => profiles.map((p) => closestSample(p, s).distance2));

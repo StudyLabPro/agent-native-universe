@@ -51,7 +51,8 @@ test("paid branches share an arrival snapshot, expire on the real deadline and r
       const local = policyId === "flight-local-v1";
       const required = policyId === "flight-request-v1" && deadline === 2;
       const proactive = policyId === "flight-adaptive-v1" && deadline === 2;
-      const distributed = policyId !== "flight-exhaustive-v1" && !local;
+      const distributed = ["flight-request-v1", "flight-adaptive-v1"].includes(policyId);
+      if (policyId === "flight-matched-v1") assert.equal(state.agents.N0001.actionCounts.store, 4);
       assert.ok(Object.values(state.agents).every((a) => !a.violations));
       assert.equal(Object.values(state.messages).length, distributed ? 4 : 0);
       const [first, second] = Object.values(state.tasks);

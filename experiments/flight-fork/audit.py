@@ -89,7 +89,7 @@ def audit(path, row, world):
         push = policy == "adaptive" and deadline == 2
         wait = policy in ("adaptive", "request") and danger and not push
         checked = {0}
-        if policy == "exhaustive" or push or wait:
+        if policy == "exhaustive" or push or wait or (policy == "matched" and danger):
             checked.update([1, 2])
         elif danger and policy == "local":
             checked.add(1 if shift[1] >= 0 else 2)
@@ -119,7 +119,7 @@ def audit(path, row, world):
     return seq
 
 
-def main(source, root):
+def main(source, root, supplement=None):
     records = json.loads(Path(source).read_text())["worlds"]
     events = 0
     assert len(records) == 40
@@ -128,7 +128,15 @@ def main(source, root):
         for arm, row in enumerate(world["runs"], 1):
             path = Path(root) / "genesis-1" / f"U{arm:04d}" / row["runId"]
             events += audit(path, row, world)
-    print(f"Verified 160 runs and {events} events, including 6400 deadlines and 19200 branch scores")
+    if supplement:
+        extra = json.loads(Path(supplement).read_text())["rows"]
+        assert len(extra) == len(records)
+        for row, world in zip(extra, records):
+            assert row["policy"] == "matched" and row["tested"] == world["runs"][2]["tested"]
+            assert row["configHash"] == world["runs"][0]["configHash"]
+            events += audit(Path(root) / "genesis-1" / "U0005" / row["runId"], row, world)
+    runs = 200 if supplement else 160
+    print(f"Verified {runs} runs and {events} events, including {runs*40} deadlines and {runs*120} branch scores")
 
 
 if __name__ == "__main__":
