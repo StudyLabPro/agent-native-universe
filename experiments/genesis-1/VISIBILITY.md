@@ -65,6 +65,65 @@ Otherwise do not recommend adding peer forwarding. Costs are conditional
 on this arrival process and referral schedule. These simulations cannot
 establish a benefit on a deployed network.
 
+## Results
+
+**Do not add this referral policy.** With four original witnesses it lost
+all 30 matched comparisons. It sent 57,014 messages and finished 4,367
+fewer tasks on time than independent claiming. The mean difference was
+−12.10 percentage points. The 95% paired bootstrap interval ran from
+−13.79 to −10.42 points. There was no extra completion to price. Both
+the stability and cost requirements failed.
+
+[All 180 run records and the decision](visibility-report.json) come from
+3,230,431 replayed events on Node.js 26.14.0. Each row below covers 30
+worlds with 36,090 tasks, including 21,000 born in ticks 401–575.
+
+| Visibility | Policy | On time | Rate | Messages | On time in load cohort |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Four workers | Independent | 34,688 | 96.12% | 0 | 21,000 |
+| Four workers | Peer | 30,321 | 84.01% | 57,014 | 18,230 |
+| Four workers | Central | 35,586 | 98.60% | 69,385 | 21,000 |
+| All workers | Independent | 35,839 | 99.30% | 0 | 21,000 |
+| All workers | Peer | 35,839 | 99.30% | 0 | 21,000 |
+| All workers | Central | 35,586 | 98.60% | 69,385 | 21,000 |
+
+The partial peer and independent arms both reached 11,930 completions by
+tick 400. The difference emerged after the load increase. Even restricting
+the comparison to the load cohort with complete deadline windows leaves
+a deficit of 2,770 tasks. The cutoff alone cannot explain the loss.
+With full visibility the two arms tied in each world, as required.
+
+Central dispatch gained 898 completions over independent claiming under
+partial visibility at 77.27 messages per additional completion. It sent
+more messages than peer forwarding, so the dispatch veto did not apply.
+These observations leave open whether repeated claims on the same tasks
+or resource contention caused the peer loss. Distinguishing them would
+require a separate experiment.
+
+![Mean cumulative extra messages and completions relative to independent claiming](visibility-cost.svg)
+
+## Interpretation and limits
+
+The protocol was frozen at `26f3bfe` and the simulation implementation at
+`88d6630`. These cells have different policy IDs from the five-world pilot.
+Their rates should only be compared **within this panel**.
+
+The independent control uses the same paid mesh as the other cells and
+does not send. This makes the primary difference about referrals at a
+fixed topology. The partial and full worlds use a common random permutation
+for each task. In the full condition the peer policy has no outside
+recipient, so it must match independent claiming exactly. The dispatcher
+can act on its own allocation immediately after processing a report. Every
+other recipient observes a new assignment no earlier than the next tick.
+Observation uses the standard 64-message inbox. The reporting rule and
+four arrivals per tick keep new reports well inside this window.
+
+The denominator trades off timeliness against the simulation cutoff.
+It penalizes messages that add latency near tick 600. The load-window
+counts avoid that right-edge effect. Both the message ratio and the
+ten-message ceiling refer to additional successful tasks, never to all
+tasks. A zero or negative gain has no such ratio and is stored as `null`.
+
 ## Reproduction
 
 On Linux with Node.js 22 or later, start from a clean checkout of the
@@ -80,6 +139,8 @@ root=$(mktemp -d)
 node experiments/genesis-1/visibility-panel.mjs "$root" 2 run > "$root/rows.json"
 node experiments/genesis-1/visibility-analysis.mjs "$root/rows.json" > "$root/report.json"
 cmp "$root/report.json" experiments/genesis-1/visibility-report.json
+node experiments/genesis-1/visibility-chart.mjs > "$root/cost.svg"
+cmp "$root/cost.svg" experiments/genesis-1/visibility-cost.svg
 ```
 
 To audit an existing run root, replace `run` with `verify` and use a

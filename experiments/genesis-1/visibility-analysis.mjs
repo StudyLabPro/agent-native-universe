@@ -46,6 +46,7 @@ function verifyPanel(rows) {
     assert.match(row.commitment, /^sha256:[a-f0-9]{64}$/);
     assert.match(row.finalEventHash, /^[a-f0-9]{64}$/);
     assert.equal(row.created, workload);
+    assert.ok(Number.isSafeInteger(row.events) && row.events > 0);
     for (const n of [row.accepted, row.pending, row.expired, row.messages, row.loadAccepted,
       row.counts.referral, row.counts.report, row.counts.assignment]) {
       assert.ok(Number.isSafeInteger(n) && n >= 0);
@@ -53,6 +54,8 @@ function verifyPanel(rows) {
     assert.equal(row.accepted + row.pending + row.expired, workload);
     assert.equal(row.messages, row.counts.report + row.counts.referral + row.counts.assignment);
     assert.ok(row.messages <= 4 * workload && row.loadAccepted <= Math.min(700, row.accepted));
+    if (scheme !== "central") assert.equal(row.counts.report + row.counts.assignment, 0);
+    if (scheme !== "peer" || visibility === "full") assert.equal(row.counts.referral, 0);
     assert.equal(row.curve.length, 24);
     for (const [index, point] of row.curve.entries()) {
       const previous = row.curve[index - 1];
@@ -64,9 +67,12 @@ function verifyPanel(rows) {
     assert.deepEqual(row.curve.at(-1), { tick: 600, messages: row.messages, accepted: row.accepted });
     assert.match(row.exposure.tasksHash, /^[a-f0-9]{64}$/);
     assert.equal(row.exposure.retired.length, 3);
+    assert.ok(row.exposure.retired.every((retirement) => retirement.tick === 300));
     if (!reference.has(seed)) reference.set(seed, row.exposure);
     assert.deepEqual(row.exposure, reference.get(seed), "Mismatched task or withdrawal realization");
   }
+  assert.equal(new Set([...reference.values()].map((world) => world.tasksHash)).size, seeds.length,
+    "Repeated world realization");
 }
 
 function describe(group) {
