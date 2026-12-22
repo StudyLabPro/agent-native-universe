@@ -52,7 +52,14 @@ export type TaskFamily =
 
 export type TaskStatus = "available" | "claimed" | "submitted" | "completed" | "expired";
 
+/** The oracle and unmasked values stay on the environment side of the boundary. */
+export interface RecognitionPanel {
+  templates: string[];
+  samples: Array<{ cue: string; mask: string; blocks: string[]; label: number }>;
+}
+
 export interface TaskStreamConfig {
+  recognition?: RecognitionPanel;
   families: TaskFamily[];
   tasksPerTick: number;
   deadlineTicks: number;
@@ -295,6 +302,8 @@ export interface MessageObservation {
 }
 
 export interface Observation {
+  /** One peer's measurements, available only after a delivered query. */
+  readings?: Array<{ taskId: string; values: string }>;
   /** Only designated initial witnesses receive a one-recipient routing opportunity. */
   routes?: Array<{ kind: "report" | "referral"; taskId: string; targetId: string }>;
   tick: number;

@@ -463,6 +463,7 @@ export class LogicalUniverse {
     // every agent has observed the same snapshot.
     const batch = decidePolicyTick(
       this.#world, tick, this.#policy, this.#policyRng, this.config.taskStream.realizationSeed,
+      this.config.taskStream.recognition,
     );
     this.#observations = batch.observations;
     for (const violation of batch.violations) {

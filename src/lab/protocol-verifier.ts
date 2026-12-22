@@ -486,6 +486,7 @@ export class LabProtocolVerifier {
       this.#policy,
       this.#policyRng,
       this.config.taskStream.realizationSeed,
+      this.config.taskStream.recognition,
     );
     this.#policyViolations = batch.violations;
     this.#policyDecisions = resolveOrder(this.config, this.#resolutionRng, this.#currentTick, batch.decisions);

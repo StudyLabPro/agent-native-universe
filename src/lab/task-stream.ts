@@ -1,5 +1,6 @@
 import type { JsonObject, JsonValue } from "../core/types.js";
 import { compareCodeUnits, hashValue } from "./canonical.js";
+import { recognitionCase } from "./recognition.js";
 import { DeterministicRng } from "./rng.js";
 import type {
   DeterministicRngCheckpoint,
@@ -63,10 +64,13 @@ export class DeterministicTaskStream {
       throw new Error(`task count ${count} exceeds maxBacklog ${this.#config.maxBacklog}`);
     }
     const deadlineTick = safeAdd(tick, this.#config.deadlineTicks, "task deadline");
+    const panel = this.#config.recognition;
+    // Tick one establishes links. Once this finite panel ends, drain the pipeline.
+    if (panel && (tick === 1 || this.#sequence === panel.samples.length)) return [];
     const generated: GeneratedTask[] = [];
     for (let index = 0; index < count; index += 1) {
       const family = this.#config.families[draw(this.rng, this.#config.families.length)]!;
-      const oracle = generateOracle(family, this.rng, tick);
+      const oracle = panel ? recognitionCase(panel, this.#sequence) : generateOracle(family, this.rng, tick);
       const sequence = this.#sequence;
       this.#sequence += 1;
       const id = `task:${String(tick).padStart(8, "0")}:${String(sequence).padStart(10, "0")}`;
