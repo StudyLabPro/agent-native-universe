@@ -36,6 +36,14 @@ export const QUEUE_POLICY_IDS = Object.freeze([
 export const QUERY_POLICY_IDS = Object.freeze([
   "query-independent-v1", "query-targeted-v1", "query-random-v1",
 ]);
+// The three original identities and their three-tick schedule stay fixed.
+// Each cap counts both directions, including the sensor reply.
+export const QUERY_BUDGETS: Readonly<Record<string, number>> = Object.freeze({
+  "query-budget-0-v1": 0, "query-budget-8-v1": 8, "query-budget-16-v1": 16,
+  "query-budget-32-v1": 32, "query-budget-64-v1": 64, "query-budget-160-v1": 160,
+  "query-deadline-v1": 160,
+});
+export const ALL_QUERY_POLICY_IDS = Object.freeze([...QUERY_POLICY_IDS, ...Object.keys(QUERY_BUDGETS)]);
 export const PRIMARY_FLIGHT_POLICY_IDS = Object.freeze([
   "flight-local-v1", "flight-exhaustive-v1", "flight-request-v1", "flight-adaptive-v1",
 ]);
@@ -45,7 +53,7 @@ export const LAB_BASELINE_POLICY_IDS: readonly string[] = Object.freeze([
   BASELINE_FIXED_ROLES_ID,
   BASELINE_NO_LINKS_ID,
   ...QUEUE_POLICY_IDS,
-  ...QUERY_POLICY_IDS,
+  ...ALL_QUERY_POLICY_IDS,
   ...FLIGHT_POLICY_IDS,
 ]);
 /** `cohort-a-…` through `cohort-c-…`, as built by `CohortPolicy`. */
@@ -142,8 +150,11 @@ export function createRunManifest(
   if (FLIGHT_POLICY_IDS.includes(policyId) !== (config.taskStream.flight !== undefined)) {
     throw new Error("Flight policies and trajectory panels require each other");
   }
-  if (QUERY_POLICY_IDS.includes(policyId) !== (config.taskStream.recognition !== undefined)) {
+  if (ALL_QUERY_POLICY_IDS.includes(policyId) !== (config.taskStream.recognition !== undefined)) {
     throw new Error("Neighbor query policies and recognition panels require each other");
+  }
+  if (QUERY_POLICY_IDS.includes(policyId) && config.taskStream.deadlineTicks !== 3) {
+    throw new Error("Original recognition policies require three ticks");
   }
   if (QUEUE_POLICY_IDS.includes(policyId) && (config.randomization !== "paired-v2" || config.agents !== 16)) {
     throw new Error("Queue policies require paired-v2 with 16 agents");

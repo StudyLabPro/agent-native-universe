@@ -7,7 +7,7 @@ import { writeFinalAttestationInternal } from "./evidence-attestation-storage.js
 import { createLogicalPolicyById } from "./baselines.js";
 import { CohortPolicy, type CognitionPort } from "./cognition.js";
 import type { LogicalPolicy } from "./policy-schedule.js";
-import { createRunManifest, FLIGHT_POLICY_IDS, QUERY_POLICY_IDS, QUEUE_POLICY_IDS } from "./manifest.js";
+import { createRunManifest, FLIGHT_POLICY_IDS, ALL_QUERY_POLICY_IDS, QUEUE_POLICY_IDS } from "./manifest.js";
 import { NeutralPolicy } from "./neutral-policy.js";
 import { ReplayEngine, type ReplayResult } from "./replay.js";
 import {
@@ -112,7 +112,7 @@ export async function runGenesis(options: GenesisRunOptions): Promise<RunSummary
       onCheckpoint: (checkpoint) => evidence.writeCheckpoint(checkpoint),
       ...(recovery.kind === "checkpoint" ? { resumeFrom: recovery.checkpoint } : {}),
     });
-    const batchWrites = [QUEUE_POLICY_IDS, QUERY_POLICY_IDS, FLIGHT_POLICY_IDS]
+    const batchWrites = [QUEUE_POLICY_IDS, ALL_QUERY_POLICY_IDS, FLIGHT_POLICY_IDS]
       .some((ids) => ids.includes(manifest.policyId));
     const liveState = batchWrites
       ? await evidence.events.withAppendSession(() => universe.run(options.signal))

@@ -19,7 +19,7 @@ export function validateRecognition(config: GenesisConfig): void {
   const { taskStream, ticks, agents, randomization } = config;
   if (agents !== 4 || randomization !== "paired-v2" || taskStream.families.length !== 1
       || taskStream.families[0] !== "memory_recall" || taskStream.tasksPerTick !== 1
-      || taskStream.deadlineTicks !== 3 || taskStream.maxBacklog < 4
+      || ![2, 3].includes(taskStream.deadlineTicks) || taskStream.maxBacklog < 4
       || config.pressures.some((p) => p.tick <= ticks)
       || !Array.isArray(samples) || !samples.length || ticks !== samples.length + 5) {
     throw new Error("Invalid recognition schedule");

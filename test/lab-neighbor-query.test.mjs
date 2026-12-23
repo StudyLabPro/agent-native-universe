@@ -101,3 +101,47 @@ test("the reply travels through a paid link, changing both good and bad decision
     assert.deepEqual(answers.map((s) => s.latencyTicks), asks ? [3, 3, 2] : [2, 2, 2]);
   }
 });
+
+test("only cap-aware policies admit two-tick schedules and distinct caps bind distinct runs", () => {
+  const cfg = fixture();
+  const bound = (policyId) => createRunManifest(cfg, "U0002", { policyId });
+  cfg.taskStream.deadlineTicks = 2;
+  assert.throws(() => bound("query-targeted-v1"), /three ticks/);
+  assert.notEqual(bound("query-budget-8-v1").runId, bound("query-budget-16-v1").runId);
+  assert.throws(() => createLogicalPolicyById("query-budget-7-v1"), /Unknown/);
+  cfg.taskStream.deadlineTicks = 1;
+  assert.throws(() => bound("query-budget-8-v1"), /recognition schedule/);
+});
+
+test("last funded reply can overlap an unfunded cue and an urgent query really expires", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "anu-message-budget-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [policyId, deadlineTicks, requests, expired] of [
+    ["query-budget-8-v1", 3, 4, 0],
+    ["query-budget-8-v1", 2, 4, 4],
+    ["query-budget-0-v1", 3, 0, 0],
+    ["query-deadline-v1", 2, 0, 0],
+    ["query-deadline-v1", 3, 7, 0],
+  ]) {
+    const cfg = fixture();
+    const stream = cfg.taskStream;
+    stream.recognition.samples = Array.from({ length: 7 }, () => structuredClone(stream.recognition.samples[0]));
+    stream.deadlineTicks = deadlineTicks;
+    cfg.ticks = 12;
+    const manifest = createRunManifest(cfg, "U0001", { policyId });
+    const file = join(root, manifest.runId + ".jsonl");
+    const recorder = await LabEventRecorder.open(file, manifest);
+    const world = new LogicalUniverse(manifest, cfg, recorder, { policy: createLogicalPolicyById(policyId) });
+    await recorder.withAppendSession(() => world.run());
+    const { state } = await ReplayEngine.replayFile(file, manifest, cfg);
+    assert.ok(Object.values(state.agents).every((a) => !a.violations));
+    assert.equal(Object.keys(state.messages).length, 2 * requests);
+    assert.equal(Object.keys(state.submissions).length, 7 - expired);
+    const tasks = Object.values(state.tasks).sort((a, b) => a.createdTick - b.createdTick);
+    assert.equal(tasks.length, 7);
+    for (const [i, task] of tasks.entries()) {
+      if (i < expired) assert.equal(task.status, "expired");
+      else assert.equal(task.completedTick - task.createdTick, i < requests ? 3 : 2);
+    }
+  }
+});

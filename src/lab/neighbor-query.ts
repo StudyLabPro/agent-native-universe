@@ -1,4 +1,4 @@
-import { QUERY_POLICY_IDS } from "./manifest.js";
+import { ALL_QUERY_POLICY_IDS, QUERY_BUDGETS } from "./manifest.js";
 import { NeutralPolicy, type NeutralPolicyRandomSource } from "./neutral-policy.js";
 import type { LogicalPolicy } from "./policy-schedule.js";
 import { fromHex, weight } from "./recognition.js";
@@ -48,7 +48,7 @@ function incorporate(signal: Signal, sensor: number, values: unknown): number {
  * measurements received through the world's paid, delivered messages. */
 export class NeighborQueryPolicy implements LogicalPolicy {
   constructor(readonly id: string) {
-    if (!QUERY_POLICY_IDS.includes(id)) throw new Error("Unknown neighbor query policy");
+    if (!ALL_QUERY_POLICY_IDS.includes(id)) throw new Error("Unknown neighbor query policy");
   }
 
   decide(view: Observation, agent: LabAgentState, rng: NeutralPolicyRandomSource): WorldAction[] {
@@ -71,7 +71,22 @@ export class NeighborQueryPolicy implements LogicalPolicy {
     if (age > 3 || (age ? task.status !== "claimed" : task.status !== "available")) return [];
     const signal = task.input as Signal;
     const plan = queryPlan(signal);
-    const ask = plan.disputed && this.id !== "query-independent-v1";
+    const cap = QUERY_BUDGETS[this.id];
+    let ask = plan.disputed && this.id !== "query-independent-v1";
+    if (cap !== undefined && ask) {
+      // One new cue per tick, one reply one tick after each request.
+      // At age one only the request for this cue could be outstanding.
+      // Agent state keeps every receipt id even when the public window slides.
+      const sent = agent.actionCounts.send ?? 0;
+      if (!age) {
+        const timeFits = this.id !== "query-deadline-v1" || task.deadlineTick - task.createdTick >= 3;
+        ask = timeFits && 2 * (sent + 1) <= cap;
+      } else if (age === 1) {
+        ask = sent > agent.inbox.length;
+      } else if (age === 2) {
+        ask = view.inbox.some(({ payload }) => payload.kind === "measurement" && payload.taskId === taskId);
+      }
+    }
     if (!age) {
       const actions: WorldAction[] = [{ type: "claimTask", taskId }];
       if (ask) {

@@ -26,8 +26,7 @@ export function cell({ library, templates, samples }, arm) {
   return { config, manifest };
 }
 
-async function readCell(root, lib, arm, mode) {
-  const spec = cell(lib, arm);
+export async function replayCell(root, spec, mode) {
   const { runId, universeId, experimentId, policyId } = spec.manifest;
   if (mode === "run") {
     await runGenesis({ runsRoot: root, universeId, config: spec.config, policy: createLogicalPolicyById(policyId) });
@@ -38,7 +37,13 @@ async function readCell(root, lib, arm, mode) {
   assert.deepEqual(config, spec.config);
   const attestation = createRunEvidenceAttestation(manifest, config, summary, metrics);
   assert.deepEqual(await store.readFinalAttestation(), attestation);
-  const { agents, submissions, tasks, messages, links, resourceSpent } = replay.state;
+  return { state: replay.state, manifest, attestation, summary, config };
+}
+
+export async function readCell(root, lib, arm, mode) {
+  const { state, manifest, attestation, summary, config } = await replayCell(root, cell(lib, arm), mode);
+  const { runId, policyId } = manifest;
+  const { agents, submissions, tasks, messages, links, resourceSpent } = state;
   const roster = Object.keys(agents).sort();
   assert.ok(roster.every((id) => agents[id].active && agents[id].violations === 0));
   assert.equal(Object.keys(links).length, 3);
