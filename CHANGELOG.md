@@ -15,6 +15,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Neighbor measurements
 
+- [Send caps and deadlines](experiments/message-budget/README.md) now
+  reproduce both the original three-tick recognition panel and measured
+  two-tick expirations. Restricting messages increased timely accuracy
+  under the shorter deadline and reduced it under the longer deadline.
+
 - Added [paired queries for masked recognition](experiments/neighbor-query/README.md).
   Both messaging policies improved timely decisions at three ticks. Selecting
   peers by template disagreement failed to beat random querying on fresh data.

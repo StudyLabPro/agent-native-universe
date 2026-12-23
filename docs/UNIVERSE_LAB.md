@@ -278,6 +278,12 @@ becomes visible to the reader on the following tick. Three manifest-bound
 policies implement independent, targeted and random decisions. Standard
 Genesis logs, physical costs, protocol replay and evidence checks apply.
 
+The [message-budget experiment](../experiments/message-budget/README.md)
+binds a total send cap per library to each new policy identity. The reader
+reserves a request and its reply together. An unanswered task that misses
+its due tick expires. Only these policies support the two-tick recognition
+schedule. The original three-tick policies replay unchanged.
+
 ### Matched scheduling with partial visibility
 
 The [visibility experiment](../experiments/genesis-1/VISIBILITY.md) uses
