@@ -15,6 +15,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Neighbor measurements
 
+- [Mixed deadlines](experiments/mixed-deadlines/README.md) now keep
+  per-cue deadlines in the recognition manifest. A 32-send policy that
+  skips urgent queries gained 94 correct decisions over silence in
+  3,200 new trials. The earlier fixed-deadline reports still replay.
+
 - [Send caps and deadlines](experiments/message-budget/README.md) now
   reproduce both the original three-tick recognition panel and measured
   two-tick expirations. Restricting messages increased timely accuracy
