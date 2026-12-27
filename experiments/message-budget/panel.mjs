@@ -8,11 +8,12 @@ import { cell, readCell, replayCell, readPanel } from "../neighbor-query/panel.m
 export const caps = [160, 64, 32, 16, 8, 0, "deadline"];
 const encode = (v) => v === -1 ? "-" : String(v);
 
-async function readBudget(root, lib, deadline, arm, mode) {
-  const policyId = arm === "deadline" ? "query-deadline-v1" : "query-budget-" + arm + "-v1";
+export async function readBudget(root, lib, deadline, arm, mode) {
+  const policyId = typeof arm === "string" ? "query-" + arm + "-v1" : "query-budget-" + arm + "-v1";
   const cap = QUERY_BUDGETS[policyId];
   const { config } = cell(lib, 1);
-  config.taskStream.deadlineTicks = deadline;
+  if (Array.isArray(deadline)) config.taskStream.recognition.deadlines = deadline;
+  else config.taskStream.deadlineTicks = deadline;
   const manifest = createRunManifest(config, "U0002", { policyId });
   const { state, attestation, summary } = await replayCell(root, { config, manifest }, mode);
   const roster = Object.keys(state.agents).sort();
@@ -29,7 +30,8 @@ async function readBudget(root, lib, deadline, arm, mode) {
   let predictions = "", choices = "", expired = 0;
   for (const [i, task] of tasks.entries()) {
     assert.equal(task.createdTick, 2 + i);
-    assert.equal(task.deadlineTick, task.createdTick + deadline);
+    const allowed = Array.isArray(deadline) ? deadline[i] : deadline;
+    assert.equal(task.deadlineTick, task.createdTick + allowed);
     const sends = traffic.filter((m) => m.payload.taskId === task.id).sort((a, b) => a.sentTick - b.sentTick);
     if (sends.length) {
       assert.equal(sends.length, 2);
@@ -43,7 +45,7 @@ async function readBudget(root, lib, deadline, arm, mode) {
       choices += String(roster.indexOf(request.recipientId) - 1);
     } else choices += "-";
     const submission = answers.find((s) => s.taskId === task.id);
-    if (sends.length && deadline === 2) {
+    if (sends.length && allowed === 2) {
       assert.equal(task.status, "expired");
       assert.equal(submission, undefined);
       predictions += "x";

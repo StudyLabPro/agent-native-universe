@@ -64,7 +64,7 @@ export class DeterministicTaskStream {
     if (count > this.#config.maxBacklog) {
       throw new Error(`task count ${count} exceeds maxBacklog ${this.#config.maxBacklog}`);
     }
-    const deadlineTick = safeAdd(tick, this.#config.deadlineTicks, "task deadline");
+    const defaultDeadline = safeAdd(tick, this.#config.deadlineTicks, "task deadline");
     const { recognition, flight } = this.#config;
     const size = recognition?.samples.length ?? flight?.scenes.length;
     // Tick one establishes links. Once this finite panel ends, drain the pipeline.
@@ -75,6 +75,8 @@ export class DeterministicTaskStream {
       const oracle = recognition ? recognitionCase(recognition, this.#sequence)
         : flight ? flightCase(flight, this.#sequence) : generateOracle(family, this.rng, tick);
       const sequence = this.#sequence;
+      const deadlineTick = recognition?.deadlines
+        ? safeAdd(tick, recognition.deadlines[sequence]!, "recognition deadline") : defaultDeadline;
       this.#sequence += 1;
       const id = `task:${String(tick).padStart(8, "0")}:${String(sequence).padStart(10, "0")}`;
       generated.push({

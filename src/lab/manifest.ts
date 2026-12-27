@@ -41,7 +41,7 @@ export const QUERY_POLICY_IDS = Object.freeze([
 export const QUERY_BUDGETS: Readonly<Record<string, number>> = Object.freeze({
   "query-budget-0-v1": 0, "query-budget-8-v1": 8, "query-budget-16-v1": 16,
   "query-budget-32-v1": 32, "query-budget-64-v1": 64, "query-budget-160-v1": 160,
-  "query-deadline-v1": 160,
+  "query-deadline-v1": 160, "query-deadline-32-v1": 32,
 });
 export const ALL_QUERY_POLICY_IDS = Object.freeze([...QUERY_POLICY_IDS, ...Object.keys(QUERY_BUDGETS)]);
 export const PRIMARY_FLIGHT_POLICY_IDS = Object.freeze([
@@ -153,7 +153,8 @@ export function createRunManifest(
   if (ALL_QUERY_POLICY_IDS.includes(policyId) !== (config.taskStream.recognition !== undefined)) {
     throw new Error("Neighbor query policies and recognition panels require each other");
   }
-  if (QUERY_POLICY_IDS.includes(policyId) && config.taskStream.deadlineTicks !== 3) {
+  if (QUERY_POLICY_IDS.includes(policyId) && (config.taskStream.deadlineTicks !== 3
+      || config.taskStream.recognition?.deadlines !== undefined)) {
     throw new Error("Original recognition policies require three ticks");
   }
   if (QUEUE_POLICY_IDS.includes(policyId) && (config.randomization !== "paired-v2" || config.agents !== 16)) {

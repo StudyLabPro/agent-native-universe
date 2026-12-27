@@ -56,6 +56,8 @@ export type TaskStatus = "available" | "claimed" | "submitted" | "completed" | "
 export interface RecognitionPanel {
   templates: string[];
   samples: Array<{ cue: string; mask: string; blocks: string[]; label: number }>;
+  /** Optional relative deadlines in arrival order. Agents see only admitted tasks. */
+  deadlines?: (2 | 3)[];
 }
 
 /** Relative bird-minus-drone tracks in micrometres, with scene offsets in millimetres. */

@@ -16,7 +16,7 @@ REVISION = "310b8866f0b8719d63615a15622215e3c4624a44"
 TEST_HASH = "829de7373fe45b0b3e3d0181ff0a03c86799da7b71f4b79c205abc391a239c06"
 
 
-def prepare(source):
+def prepare(source, *, mixed=False):
     from scripts.masked_recall import bits, corrupt, masked_match, sources
 
     data = source / "docs/masked-recall"
@@ -28,8 +28,9 @@ def prepare(source):
         raise ValueError("Unexpected MagicBrain version or calibration")
     prior = iter(csv.DictReader(io.StringIO(gzip.decompress(raw).decode())))
     libraries = []
-    for library in range(10, 50):
-        rng = np.random.Generator(np.random.PCG64([20261222, 2, library]))
+    for library in (range(50, 90) if mixed else range(10, 50)):
+        seed = [20261227, 12, library] if mixed else [20261222, 2, library]
+        rng = np.random.Generator(np.random.PCG64(seed))
         clean, _ = sources(rng)
         templates = clean[:8]
         samples = []
@@ -53,14 +54,18 @@ def prepare(source):
                             raise ValueError("MagicBrain transfer mismatch")
                 samples.append(dict(cue=bits(cue), mask=bits(pieces[3]),
                                     blocks=[bits(p) for p in pieces[:3]], label=label if label < 8 else -1))
-        np.random.default_rng([20261222, 3, library]).shuffle(samples)
+        np.random.default_rng([20261227, 13, library] if mixed else [20261222, 3, library]).shuffle(samples)
         libraries.append(dict(library=library, templates=[bits(t) for t in templates], samples=samples))
-    if next(prior, None) is not None:
+        if mixed:
+            deadlines = [2] * 40 + [3] * 40
+            np.random.default_rng([20261227, 14, library]).shuffle(deadlines)
+            libraries[-1]["deadlines"] = deadlines
+    if not mixed and next(prior, None) is not None:
         raise ValueError("Extra rows in the transfer table")
     return dict(revision=REVISION, testHash=TEST_HASH, libraries=libraries)
 
 
-def main(repo):
+def main(repo, *, mixed=False):
     with TemporaryDirectory() as tmp:
         archive = subprocess.check_output([
             "git", "-C", repo, "archive", REVISION, "--", "magicbrain", "scripts/masked_recall.py",
@@ -70,8 +75,13 @@ def main(repo):
         with tarfile.open(fileobj=io.BytesIO(archive)) as files:
             files.extractall(tmp, filter="data")
         sys.path.insert(0, tmp)
-        print(json.dumps(prepare(Path(tmp)), separators=(",", ":")))
+        print(json.dumps(prepare(Path(tmp), mixed=mixed), separators=(",", ":")))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repo")
+    parser.add_argument("--mixed", action="store_true", help="Holdout libraries 50–89 for mixed deadlines")
+    args = parser.parse_args()
+    main(args.repo, mixed=args.mixed)

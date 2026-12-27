@@ -15,7 +15,7 @@ export function weight(value: bigint): number {
 
 /** One finite, fully bound memory_recall stream per library. */
 export function validateRecognition(config: GenesisConfig): void {
-  const { templates, samples } = config.taskStream.recognition!;
+  const { templates, samples, deadlines } = config.taskStream.recognition!;
   const { taskStream, ticks, agents, randomization } = config;
   if (agents !== 4 || randomization !== "paired-v2" || taskStream.families.length !== 1
       || taskStream.families[0] !== "memory_recall" || taskStream.tasksPerTick !== 1
@@ -23,6 +23,10 @@ export function validateRecognition(config: GenesisConfig): void {
       || config.pressures.some((p) => p.tick <= ticks)
       || !Array.isArray(samples) || !samples.length || ticks !== samples.length + 5) {
     throw new Error("Invalid recognition schedule");
+  }
+  if (deadlines !== undefined && (taskStream.deadlineTicks !== 3 || !Array.isArray(deadlines)
+      || deadlines.length !== samples.length || [...deadlines].some((d) => d !== 2 && d !== 3))) {
+    throw new Error("Invalid recognition deadlines");
   }
   const isVector = (v: unknown): v is string => typeof v === "string" && HEX.test(v);
   if (!Array.isArray(templates) || templates.length !== 8 || new Set(templates).size !== 8

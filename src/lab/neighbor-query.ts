@@ -79,7 +79,8 @@ export class NeighborQueryPolicy implements LogicalPolicy {
       // Agent state keeps every receipt id even when the public window slides.
       const sent = agent.actionCounts.send ?? 0;
       if (!age) {
-        const timeFits = this.id !== "query-deadline-v1" || task.deadlineTick - task.createdTick >= 3;
+        const gated = this.id === "query-deadline-v1" || this.id === "query-deadline-32-v1";
+        const timeFits = !gated || task.deadlineTick - task.createdTick >= 3;
         ask = timeFits && 2 * (sent + 1) <= cap;
       } else if (age === 1) {
         ask = sent > agent.inbox.length;

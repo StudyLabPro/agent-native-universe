@@ -60,9 +60,10 @@ def inspect(lib, row, journal):
     assert len(expired) == row["expired"] and not set(expired) & set(submissions)
     assert set(submissions) == set(decisions) == set(created) - set(expired)
     templates = [int(x, 16) for x in lib["templates"]]
-    arm, deadline = row["arm"], row["deadline"]
-    remaining = (160 if deadline == 3 else 0) if arm == "deadline" else arm
+    arm, schedule = row["arm"], row["deadline"]
+    remaining = {"deadline": 160, "deadline-32": 32}.get(arm, arm)
     for i, (task_id, task) in enumerate(created.items()):
+        deadline = schedule[i] if isinstance(schedule, list) else schedule
         start = i + 2
         assert task["createdTick"] == start and task["deadlineTick"] == start + deadline
         sample = lib["samples"][i]
@@ -70,7 +71,8 @@ def inspect(lib, row, journal):
         assert task["input"] == dict(mask=sample["mask"], observed=f"{cue & mask:032x}",
                                      templates=lib["templates"], blocks=sample["blocks"])
         order, score = rank(templates, cue, mask)
-        ask = remaining >= 2 and 829 <= score <= 989
+        fits = arm not in ("deadline", "deadline-32") or deadline == 3
+        ask = fits and remaining >= 2 and 829 <= score <= 989
         if ask:
             remaining -= 2
             blocks = [int(x, 16) for x in sample["blocks"]]

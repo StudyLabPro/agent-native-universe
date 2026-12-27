@@ -113,6 +113,52 @@ test("only cap-aware policies admit two-tick schedules and distinct caps bind di
   assert.throws(() => bound("query-budget-8-v1"), /recognition schedule/);
 });
 
+test("recognition deadlines bind every cue in order and cannot change original policies", () => {
+  const cfg = fixture();
+  const schedule = cfg.taskStream.recognition;
+  const id = (policyId = "query-deadline-32-v1") => createRunManifest(cfg, "U0002", { policyId }).runId;
+  const original = id();
+  for (const times of [[2, 3], [3, 2, 2, 2], [1, 2, 3], [3, 1.5, 3], "323", [3, , 3]]) {
+    schedule.deadlines = times;
+    assert.throws(() => id(), /recognition deadlines/);
+  }
+  schedule.deadlines = [2, 3, 3];
+  assert.throws(() => id("query-targeted-v1"), /three ticks/);
+  const mixed = id();
+  assert.notEqual(mixed, original);
+  assert.notEqual(mixed, id("query-budget-32-v1"));
+  schedule.deadlines.reverse();
+  assert.notEqual(id(), mixed);
+});
+
+test("urgent cues leave 16 paid round trips available to later disputes under deadline gating", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "anu-mixed-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cfg = fixture(), panel = cfg.taskStream.recognition;
+  panel.samples = Array.from({ length: 34 }, () => structuredClone(panel.samples[0]));
+  panel.deadlines = panel.samples.map((_, i) => 2 + i % 2);
+  cfg.ticks = 39;
+  for (const policyId of ["query-budget-32-v1", "query-deadline-32-v1", "query-budget-0-v1"]) {
+    const manifest = createRunManifest(cfg, "U0002", { policyId });
+    const file = join(root, manifest.runId + ".jsonl");
+    const recorder = await LabEventRecorder.open(file, manifest);
+    const world = new LogicalUniverse(manifest, cfg, recorder, { policy: createLogicalPolicyById(policyId) });
+    await recorder.withAppendSession(() => world.run());
+    const { state } = await ReplayEngine.replayFile(file, manifest, cfg);
+    const tasks = Object.values(state.tasks).sort((a, b) => a.createdTick - b.createdTick);
+    assert.equal(tasks.length, 34);
+    for (const [i, task] of tasks.entries()) {
+      const asked = policyId === "query-deadline-32-v1" ? i % 2 && i < 32 : policyId === "query-budget-32-v1" && i < 16;
+      assert.equal(task.deadlineTick - task.createdTick, panel.deadlines[i]);
+      const sends = Object.values(state.messages).filter((m) => m.payload.taskId === task.id);
+      assert.equal(sends.length, asked ? 2 : 0);
+      if (asked && !(i % 2)) assert.equal(task.status, "expired");
+      else assert.equal(task.completedTick - task.createdTick, asked ? 3 : 2);
+    }
+    assert.ok(Object.values(state.agents).every((a) => !a.violations));
+  }
+});
+
 test("last funded reply can overlap an unfunded cue and an urgent query really expires", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "anu-message-budget-"));
   t.after(() => rm(root, { recursive: true, force: true }));
