@@ -38,6 +38,17 @@ follows [Semantic Versioning](https://semver.org/).
   and check its identity before replay. Historical policies retain their
   original observation and recording paths.
 
+### Versioned local evidence
+
+- Added [`exchangeEvidence`](docs/EVIDENCE_EXCHANGE.md) for source-specific
+  corrections, withdrawals, explicit conflicts and UTF-8 delta accounting.
+  The `exchangeObservations` API remains unchanged.
+- An optional `stopAfter` observer can end the exchange at any completed
+  round or before the first transfer.
+- Restricted `peer` in boundary and protocol review callbacks to `PeerView`.
+  Consumers that used the full peer snapshot must explicitly share the
+  required data on the link.
+
 ### Genesis-1 paired controls
 
 - Baselines now share world randomness across arms with independent policy

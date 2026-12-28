@@ -1,5 +1,5 @@
 import { BudgetViolation, InvariantViolation, PermissionViolation } from "./errors.js";
-import type { NanoAgentBehavior } from "./agent-behavior.js";
+import type { NanoAgentBehavior, PeerView } from "./agent-behavior.js";
 import { scoreAdvertisements } from "./discovery.js";
 import { mergeNetworkPolicy } from "./network-policy.js";
 import { stricterTerms, termsSupportedBy } from "./protocol-terms.js";
@@ -23,7 +23,7 @@ import type {
   ObjectiveVector,
   ProtocolPatch
 } from "./types.js";
-import { agentId, assertConfidence, clamp01, deepClone, deepEqual, mergeJson, unique } from "./utils.js";
+import { agentId, assertConfidence, clamp01, deepClone, deepEqual, isObject, mergeJson, unique } from "./utils.js";
 import type { LinkSnapshot } from "./link-protocol.js";
 
 export interface NanoAgentSpec {
@@ -67,6 +67,17 @@ export interface NanoAgentSnapshot {
   createdAt: number;
   updatedAt: number;
   ttlMs?: number;
+}
+
+type PeerIdentity = Pick<PeerView, "id" | "lifecycle">;
+
+// Build the allowlist here too, so passing a full snapshot directly cannot
+// bypass the same visibility boundary as a call from TopologyRuntime.
+function peerView(peer: PeerIdentity, link: LinkSnapshot): PeerView {
+  const side = peer.id === link.left ? "left" : peer.id === link.right ? "right" : undefined;
+  if (!side) throw new InvariantViolation("Peer is not a participant of this link");
+  const shared = link.state[side];
+  return { id: peer.id, lifecycle: peer.lifecycle, exposedState: isObject(shared) ? deepClone(shared) : {} };
 }
 
 const DEFAULT_BUDGET: Budget = {
@@ -317,23 +328,23 @@ export class NanoAgent {
     return { action: "accept", reason: "capability fit and protocol terms accepted" };
   }
 
-  async projectBoundary(peer: NanoAgentSnapshot, link: LinkSnapshot): Promise<JsonObject | null> {
+  async projectBoundary(peer: PeerIdentity, link: LinkSnapshot): Promise<JsonObject | null> {
     if (this.#behavior?.projectBoundaryState) {
       return this.#behavior.projectBoundaryState({
         self: this.snapshot(),
-        peer: deepClone(peer),
+        peer: peerView(peer, link),
         link: deepClone(link)
       });
     }
     return deepClone(this.#s.exposedState);
   }
 
-  async suggestProtocolPatch(peer: NanoAgentSnapshot, link: LinkSnapshot): Promise<ProtocolPatch | null> {
+  async suggestProtocolPatch(peer: PeerIdentity, link: LinkSnapshot): Promise<ProtocolPatch | null> {
     if (!this.#s.networkPolicy.allowProtocolMutation) return null;
     if (this.#behavior?.suggestProtocolPatch) {
       return this.#behavior.suggestProtocolPatch({
         self: this.snapshot(),
-        peer: deepClone(peer),
+        peer: peerView(peer, link),
         link: deepClone(link)
       });
     }
