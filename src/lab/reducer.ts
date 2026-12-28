@@ -1,6 +1,15 @@
 import type { JsonObject, JsonValue } from "../core/types.js";
 import { executeCapabilityPlan, validateCapabilityPublication } from "./capability-registry.js";
 import { hashValue } from "./canonical.js";
+import {
+  LIVE_COGNITION_OVERDRAFT_REASON,
+  assertExternalTask,
+  isExternalTask,
+  learningFamilyOf,
+  removeArchivedMessage,
+  removeArchivedSubmission,
+  removeArchivedTask,
+} from "./epoch-rules.js";
 import { deterministicId } from "./ids.js";
 import {
   LAB_SCHEMA_VERSION,
@@ -13,6 +22,9 @@ import {
   type LabEvent,
   type LabLinkState,
   type LabTaskState,
+  type LiveInheritedGenesis,
+  type LiveTaskFamily,
+  type LiveWorldCounters,
   type MetricsSnapshot,
   type MessageState,
   type PhysicsState,
@@ -50,9 +62,28 @@ export interface PreparedWorldTransition {
   apply(committed: LabEvent): WorldState;
 }
 
-export function initialWorldState(manifest: RunManifest): WorldState {
+/**
+ * The world an epoch starts from.
+ *
+ * `genesisState` is the inherited genesis of a live epoch `k+1`: the parent
+ * epoch's final state as stored in `genesis.json` and pinned by
+ * `config.live.genesisFrom.genesisStateHash`. Only the identity fields are
+ * re-keyed to the child; everything the parent ended with — agents, links,
+ * tasks, treasury, counters, absolute tick — continues unchanged. A non-live
+ * manifest refuses it, and a live manifest without one starts epoch 0 exactly
+ * the way a logical run starts.
+ *
+ * stateHash discipline: `mode`/`counters` are emitted only for a live
+ * manifest, so a logical or cognitive state is byte-identical to what this
+ * function produced before Genesis-Live existed.
+ */
+export function initialWorldState(manifest: RunManifest, genesisState?: WorldState): WorldState {
   if (manifest.schemaVersion !== LAB_SCHEMA_VERSION) throw new Error("Unsupported lab manifest schema version");
-  return {
+  const live = manifest.mode === "live";
+  if (genesisState !== undefined && !live) {
+    throw new Error("An inherited genesis state belongs to a live epoch only");
+  }
+  const base: WorldState = {
     schemaVersion: LAB_SCHEMA_VERSION,
     runId: manifest.runId,
     universeId: manifest.universeId,
@@ -74,6 +105,51 @@ export function initialWorldState(manifest: RunManifest): WorldState {
     resourceSpent: cloneResources(ZERO_RESOURCES),
     metrics: [],
     completed: false,
+    ...(live ? { mode: "live" as const, counters: zeroCounters() } : {}),
+  };
+  if (genesisState === undefined) return base;
+  return inheritedWorldState(base, genesisState);
+}
+
+function inheritedWorldState(base: WorldState, genesisState: WorldState): WorldState {
+  if (genesisState.schemaVersion !== LAB_SCHEMA_VERSION) {
+    throw new Error("Inherited genesis state has an unsupported schema version");
+  }
+  if (genesisState.mode !== "live") throw new Error("Inherited genesis state is not a live world state");
+  if (!genesisState.started || !genesisState.completed) {
+    throw new Error("Inherited genesis state is not the completed final state of a parent epoch");
+  }
+  nonNegativeInteger(genesisState.tick, "inherited genesis tick");
+  const inherited = structuredClone(genesisState);
+  return {
+    ...inherited,
+    schemaVersion: base.schemaVersion,
+    runId: base.runId,
+    universeId: base.universeId,
+    configHash: base.configHash,
+    seed: base.seed,
+    // The parent's last tick is this epoch's genesis tick: absolute time never
+    // restarts, so `run.started{inherited}` is committed at exactly this tick
+    // and the first tick of the epoch is the next one.
+    tick: genesisState.tick,
+    started: false,
+    completed: false,
+    // `metrics` are the snapshots of one run, published as that run's
+    // `metrics.jsonl`; the child's file starts empty, so its state must too.
+    // Lifetime totals survive the boundary in `counters`, not here.
+    metrics: [],
+    mode: "live",
+    counters: inherited.counters ?? zeroCounters(),
+  };
+}
+
+function zeroCounters(): LiveWorldCounters {
+  return {
+    tasksCreated: 0,
+    tasksCompleted: 0,
+    submissions: 0,
+    acceptedTasks: 0,
+    externalTasks: 0,
   };
 }
 
@@ -107,8 +183,11 @@ export function prepareWorldEventTransition(
 
   switch (event.type) {
     case "run.started": {
-      if (event.seq !== 1 || event.tick !== 0 || event.phase !== "genesis") {
-        throw new Error("run.started must be the first genesis event at tick 0");
+      // Absolute ticks: a live epoch that continues another one starts at the
+      // parent's final tick, never at 0. Every other run starts at tick 0.
+      const inheritedEpoch = state.mode === "live" && state.tick > 0;
+      if (event.seq !== 1 || event.tick !== state.tick || event.phase !== "genesis") {
+        throw new Error(`run.started must be the first genesis event at tick ${state.tick}`);
       }
       assertSystemEvent(event, "run.started");
       if (state.started) throw new Error("run.started cannot be applied more than once");
@@ -118,6 +197,21 @@ export function prepareWorldEventTransition(
         ? parseResources(treasury, "run.started treasury")
         : undefined;
       const preparedPhysics = physics ? parsePhysics(physics, state.physics) : undefined;
+      const inherited = optionalRecord(data.inherited);
+      if (inheritedEpoch !== (inherited !== undefined)) {
+        throw new Error("run.started carries an inherited genesis exactly when it continues a parent epoch");
+      }
+      if (inherited !== undefined) {
+        parseInheritedGenesis(inherited, state);
+        // The inherited treasury is the parent's; replacing it with a fresh
+        // grant here would mint resources the conservation check never sees.
+        if (preparedTreasury === undefined || hashValue(preparedTreasury) !== hashValue(state.treasury)) {
+          throw new Error("An inherited run.started must restate the inherited treasury");
+        }
+        if (preparedPhysics !== undefined) {
+          throw new Error("An inherited run.started cannot reset the world physics");
+        }
+      }
       mutation = () => {
         state.started = true;
         if (preparedTreasury) state.treasury = preparedTreasury;
@@ -143,7 +237,18 @@ export function prepareWorldEventTransition(
       break;
     }
     case "agent.retired": {
-      assertPhase(event, "pressure");
+      // Retirement by operator physics happens in the pressure phase and is
+      // caused by the pressure event. Retirement by exhaustion happens in the
+      // upkeep of a live tick and has no cause but the agent's own balance —
+      // it is regenerated from the state by `LiveExhaustionTracker`, so it
+      // needs no causal parent to be verifiable.
+      const exhausted = data.reason === "exhausted";
+      if (exhausted) {
+        if (state.mode !== "live") throw new Error("Retirement by exhaustion is a live-only rule");
+        assertPhase(event, "upkeep");
+      } else {
+        assertPhase(event, "pressure");
+      }
       const agentId = requireActorDataAgent(event);
       const agent = requireAgent(state, agentId);
       assertNoTarget(event, "agent.retired");
@@ -152,8 +257,12 @@ export function prepareWorldEventTransition(
       }
       const retiredTick = nonNegativeInteger(data.retiredTick, "retiredTick");
       if (retiredTick !== event.tick) throw new Error("retiredTick must equal the retirement event tick");
-      if (data.reason !== "pressure") throw new Error("agent.retired requires reason pressure");
-      requireCausation(event, "agent.retired");
+      if (exhausted) {
+        if (event.causationId !== undefined) throw new Error("Retirement by exhaustion has no causal parent");
+      } else {
+        if (data.reason !== "pressure") throw new Error("agent.retired requires reason pressure");
+        requireCausation(event, "agent.retired");
+      }
       mutation = () => {
         agent.active = false;
         agent.retiredTick = retiredTick;
@@ -165,7 +274,19 @@ export function prepareWorldEventTransition(
       assertSystemEvent(event, "task.created");
       const task = parseTask(optionalRecord(data.task) ?? data);
       if (state.tasks[task.id]) throw new Error(`Task ${task.id} already exists`);
-      if (!TASK_FAMILIES.has(task.family)) throw new Error(`Unknown task family ${task.family}`);
+      // A recorded external task is the one family the seed cannot produce, so
+      // it is admitted only under `mode: "live"`, only when the event declares
+      // itself a recorded input, and only in the exact shape a recorded input
+      // may take — including an id that commits to its own content.
+      const external = data.source !== undefined;
+      if (external) {
+        if (state.mode !== "live") throw new Error("A recorded task source is a live-only rule");
+        if (data.source !== "external") throw new Error(`Unknown task.created source ${String(data.source)}`);
+        if (!isExternalTask(task)) throw new Error("A recorded external task must carry family external");
+        assertExternalTask(task, event.tick);
+      } else if (!TASK_FAMILIES.has(task.family as TaskFamily)) {
+        throw new Error(`Unknown task family ${task.family}`);
+      }
       if (task.status !== "available") throw new Error("New tasks must start available");
       if (task.createdTick !== event.tick) throw new Error("Task createdTick must equal the event tick");
       if (task.deadlineTick <= task.createdTick) throw new Error("Task deadlineTick must be after createdTick");
@@ -179,6 +300,10 @@ export function prepareWorldEventTransition(
       }
       mutation = () => {
         state.tasks[task.id] = task;
+        countLive(state, (counters) => {
+          counters.tasksCreated += 1;
+          if ((task.family as LiveTaskFamily) === "external") counters.externalTasks += 1;
+        });
       };
       break;
     }
@@ -222,6 +347,7 @@ export function prepareWorldEventTransition(
         state.submissionOrder.push(submission.id);
         task.status = "submitted";
         task.submittedBy = submission.agentId;
+        countLive(state, (counters) => { counters.submissions += 1; });
       };
       break;
     }
@@ -243,8 +369,24 @@ export function prepareWorldEventTransition(
       const accepted = requiredBoolean(data.accepted, "accepted");
       const qualityPpm = nonNegativeInteger(data.qualityPpm, "qualityPpm");
       if (qualityPpm > PPM) throw new Error("qualityPpm must not exceed 1,000,000");
-      if (qualityPpm !== (accepted ? PPM : 0)) {
-        throw new Error("Evaluation accepted and qualityPpm are inconsistent");
+      // Calibration work is graded by the hidden oracle and is therefore
+      // all-or-nothing. External work is graded by a recorded verdict on a
+      // continuum, and the evaluator that produced it is named in the event.
+      const externalWork = isExternalTask(task);
+      if (externalWork) {
+        if (state.mode !== "live") throw new Error("Recorded verdicts are a live-only rule");
+        const evaluatorId = requiredString(data.evaluatorId, "evaluatorId");
+        if (evaluatorId.length > 128) throw new Error("evaluatorId must be at most 128 characters");
+        if (accepted !== (qualityPpm > 0)) {
+          throw new Error("A recorded verdict accepts exactly when it grants positive quality");
+        }
+      } else {
+        if (data.evaluatorId !== undefined) {
+          throw new Error("Only recorded external work carries an evaluatorId");
+        }
+        if (qualityPpm !== (accepted ? PPM : 0)) {
+          throw new Error("Evaluation accepted and qualityPpm are inconsistent");
+        }
       }
       if (nonNegativeInteger(data.violations, "violations") !== 0) {
         throw new Error("Logical v1.1 evaluator violations must be zero");
@@ -257,10 +399,18 @@ export function prepareWorldEventTransition(
         throw new Error(`Evaluation latency ${latencyTicks} does not match task age ${expectedLatency}`);
       }
       const agent = requireAgent(state, submission.agentId);
-      const taskCount = incrementCounter(agent.taskCounts[task.family], `taskCounts.${task.family}`);
-      const attempts = incrementCounter(agent.learning.attempts[task.family], `learning.attempts.${task.family}`);
-      const successes = accepted
-        ? incrementCounter(agent.learning.successes[task.family], `learning.successes.${task.family}`)
+      // Specialization is measured over exactly the frozen eight families, so
+      // external work never reaches `taskCounts` or `learning`; it is counted
+      // in the live-only `counters` instead.
+      const learningFamily = learningFamilyOf(task.family);
+      const taskCount = learningFamily === undefined
+        ? undefined
+        : incrementCounter(agent.taskCounts[learningFamily], `taskCounts.${learningFamily}`);
+      const attempts = learningFamily === undefined
+        ? undefined
+        : incrementCounter(agent.learning.attempts[learningFamily], `learning.attempts.${learningFamily}`);
+      const successes = accepted && learningFamily !== undefined
+        ? incrementCounter(agent.learning.successes[learningFamily], `learning.successes.${learningFamily}`)
         : undefined;
       mutation = () => {
         submission.accepted = accepted;
@@ -269,9 +419,15 @@ export function prepareWorldEventTransition(
         task.status = "completed";
         task.completedTick = completedTick;
         task.evaluationEventId = event.eventId;
-        agent.taskCounts[task.family] = taskCount;
-        agent.learning.attempts[task.family] = attempts;
-        if (successes !== undefined) agent.learning.successes[task.family] = successes;
+        if (learningFamily !== undefined) {
+          agent.taskCounts[learningFamily] = taskCount!;
+          agent.learning.attempts[learningFamily] = attempts!;
+          if (successes !== undefined) agent.learning.successes[learningFamily] = successes;
+        }
+        countLive(state, (counters) => {
+          counters.tasksCompleted += 1;
+          if (accepted) counters.acceptedTasks += 1;
+        });
       };
       break;
     }
@@ -308,13 +464,26 @@ export function prepareWorldEventTransition(
       break;
     }
     case "task.expired": {
-      assertPhase(event, "task_generation");
       assertSystemEvent(event, "task.expired");
       const task = requireTask(state, requiredString(data.taskId, "taskId"));
+      // A live epoch closes its own oracles: whatever calibration work is
+      // still open in the final upkeep expires with `epoch_boundary`, because
+      // a hidden oracle lives only in memory and cannot cross into the next
+      // epoch (design §4.B). Deadline expiry is unchanged everywhere else.
+      const boundary = data.reason === "epoch_boundary";
+      if (boundary) {
+        if (state.mode !== "live") throw new Error("epoch_boundary expiry is a live-only rule");
+        assertPhase(event, "upkeep");
+      } else {
+        assertPhase(event, "task_generation");
+        if (data.reason !== undefined) throw new Error(`Unknown task.expired reason ${String(data.reason)}`);
+      }
       if (task.status !== "available" && task.status !== "claimed") {
         throw new Error(`Task ${task.id} in status ${task.status} cannot expire`);
       }
-      if (event.tick <= task.deadlineTick) throw new Error(`Task ${task.id} cannot expire before its deadline passes`);
+      if (!boundary && event.tick <= task.deadlineTick) {
+        throw new Error(`Task ${task.id} cannot expire before its deadline passes`);
+      }
       mutation = () => {
         task.status = "expired";
       };
@@ -381,11 +550,25 @@ export function prepareWorldEventTransition(
       break;
     }
     case "resource.spent": {
-      assertPhase(event, "resolution");
+      // Two shapes, one embodiment. In the resolution phase this is the root
+      // payment of an action the agent chose. In the observation phase of a
+      // live epoch it is the price of the thought that was just recorded: it
+      // is caused by its `cognition.recorded` event, which is what makes
+      // "the debit always immediately follows the record" checkable.
+      const thinking = event.phase === "observation";
+      if (thinking) {
+        if (state.mode !== "live") throw new Error("The cognition debit is a live-only rule");
+        assertPhase(event, "observation");
+      } else {
+        assertPhase(event, "resolution");
+      }
       const agentId = requireActorDataAgent(event);
       const agent = requireAgent(state, agentId);
       if (!agent.active) throw new Error(`Inactive agent ${agentId} cannot spend resources`);
-      if (event.targetId !== undefined || event.causationId !== undefined) {
+      if (event.targetId !== undefined) throw new Error("resource.spent cannot have a targetId");
+      if (thinking) {
+        requireCausation(event, "the live cognition debit");
+      } else if (event.causationId !== undefined) {
         throw new Error("resource.spent is a root action payment and cannot have targetId or causationId");
       }
       const resources = cloneResources(agent.resources);
@@ -400,6 +583,7 @@ export function prepareWorldEventTransition(
         credit(resourceSpent, kind, parsed[kind]);
       }
       const action = requiredAction(data.action, "resource.spent action");
+      if (thinking && action !== "reason") throw new Error("The live cognition debit is charged as reason");
       const actionCount = incrementCounter(agent.actionCounts[action], `actionCounts.${action}`);
       mutation = () => {
         assignResources(agent.resources, resources);
@@ -651,6 +835,96 @@ export function prepareWorldEventTransition(
       mutation = () => {};
       break;
 
+    case "verdict.recorded": {
+      // The grader's answer, verbatim, exactly as `cognition.recorded` carries
+      // a model's. State-neutral for the same reason: what the evaluator said
+      // is evidence, and only the `task.evaluated` that follows it may move
+      // the world.
+      if (state.mode !== "live") throw new Error("Recorded verdicts are a live-only rule");
+      assertPhase(event, "evaluation");
+      assertSystemEvent(event, "verdict.recorded");
+      const submission = requireSubmission(state, requiredString(data.submissionId, "verdict.submissionId"));
+      const task = requireTask(state, requiredString(data.taskId, "verdict.taskId"));
+      if (task.id !== submission.taskId) throw new Error("A verdict must name its submission's task");
+      if (!isExternalTask(task)) throw new Error("Only recorded external work is graded by a recorded verdict");
+      if (task.status !== "submitted") throw new Error(`Task ${task.id} is ${task.status}, not submitted`);
+      requiredString(data.evaluatorId, "verdict.evaluatorId");
+      requiredString(data.content, "verdict.content");
+      const usage = optionalRecord(data.usage);
+      if (usage === undefined) throw new Error("verdict.recorded requires a usage record");
+      for (const field of ["inputTokens", "outputTokens", "totalTokens"]) {
+        nonNegativeInteger(usage[field], `verdict.usage.${field}`);
+      }
+      assertExactKeys(
+        data,
+        ["taskId", "submissionId", "evaluatorId", "content", "usage"],
+        "verdict.recorded data",
+      );
+      mutation = () => {};
+      break;
+    }
+
+    /* ---------------------------------------------------------------- */
+    /* The bounded world (phase L3c). Archiving removes a settled record  */
+    /* from the live state; it never removes it from the evidence, which  */
+    /* is the append-only log this state is reduced from. The reducer     */
+    /* enforces only what makes the removal structurally safe — the       */
+    /* record exists, it has settled, and nothing left in the state still */
+    /* points at it. WHICH records an upkeep must archive is the window   */
+    /* rule of `epoch-rules.ts`, regenerated by the protocol verifier.    */
+    /* ---------------------------------------------------------------- */
+    case "task.archived": {
+      if (state.mode !== "live") throw new Error("Archival is a live-only rule");
+      assertPhase(event, "upkeep");
+      assertSystemEvent(event, "task.archived");
+      const taskId = requiredString(data.taskId, "taskId");
+      const task = requireTask(state, taskId);
+      assertExactKeys(data, ["taskId"], "task.archived data");
+      if (task.status !== "completed" && task.status !== "expired") {
+        throw new Error(`Task ${taskId} in status ${task.status} cannot be archived`);
+      }
+      for (const submission of Object.values(state.submissions)) {
+        if (submission.taskId === taskId) {
+          throw new Error(`Task ${taskId} cannot be archived while submission ${submission.id} names it`);
+        }
+      }
+      mutation = () => {
+        removeArchivedTask(state, taskId);
+      };
+      break;
+    }
+    case "submission.archived": {
+      if (state.mode !== "live") throw new Error("Archival is a live-only rule");
+      assertPhase(event, "upkeep");
+      assertSystemEvent(event, "submission.archived");
+      const submissionId = requiredString(data.submissionId, "submissionId");
+      const submission = requireSubmission(state, submissionId);
+      assertExactKeys(data, ["submissionId"], "submission.archived data");
+      const task = state.tasks[submission.taskId];
+      if (task !== undefined && task.status !== "completed" && task.status !== "expired") {
+        throw new Error(`Submission ${submissionId} cannot be archived while its task is ${task.status}`);
+      }
+      mutation = () => {
+        removeArchivedSubmission(state, submissionId);
+      };
+      break;
+    }
+    case "message.archived": {
+      if (state.mode !== "live") throw new Error("Archival is a live-only rule");
+      assertPhase(event, "upkeep");
+      assertSystemEvent(event, "message.archived");
+      const messageId = requiredString(data.messageId, "messageId");
+      const message = requireMessage(state, messageId);
+      assertExactKeys(data, ["messageId"], "message.archived data");
+      if (message.deliveredTick === undefined) {
+        throw new Error(`Message ${messageId} cannot be archived before it is delivered`);
+      }
+      mutation = () => {
+        removeArchivedMessage(state, messageId);
+      };
+      break;
+    }
+
     case "agent.learning.updated": {
       throw new Error("agent.learning.updated is unsupported; learning is derived from task.evaluated");
     }
@@ -663,7 +937,20 @@ export function prepareWorldEventTransition(
       break;
     }
     case "violation.recorded": {
-      assertPhase(event, "resolution");
+      // The one violation that is not about an action the agent chose: a
+      // consultation the world could not fully charge for. It belongs to the
+      // observation phase because that is where the debt was incurred.
+      const overdraft = event.phase === "observation";
+      if (overdraft) {
+        if (state.mode !== "live") throw new Error("The cognition overdraft violation is a live-only rule");
+        if (data.reason !== LIVE_COGNITION_OVERDRAFT_REASON) {
+          throw new Error(`Unknown observation-phase violation ${String(data.reason)}`);
+        }
+        if (data.action !== "reason") throw new Error("A cognition overdraft is recorded against reason");
+        requireCausation(event, "the cognition overdraft violation");
+      } else {
+        assertPhase(event, "resolution");
+      }
       const agentId = requireActorDataAgent(event);
       const agent = requireAgent(state, agentId);
       assertNoTarget(event, "violation.recorded");
@@ -731,6 +1018,40 @@ export function reduceWorldEvent(state: WorldState, event: LabEvent): WorldState
   return applyWorldEventMutable(structuredClone(state), event);
 }
 
+/**
+ * Bounded-world counters are live-only (`WorldState.counters`), so a logical
+ * or cognitive state passes through untouched and keeps its historical hash.
+ */
+function countLive(state: WorldState, update: (counters: LiveWorldCounters) => void): void {
+  if (state.counters === undefined) return;
+  update(state.counters);
+}
+
+/**
+ * The `inherited` block of a live `run.started`. Every field restates
+ * something the verifier already holds in `config.live.genesisFrom`, so the
+ * shape is checked here and the values are checked against the config by the
+ * protocol verifier — the event may not claim a parent of its own choosing.
+ */
+function parseInheritedGenesis(value: Record<string, unknown>, state: WorldState): LiveInheritedGenesis {
+  const inherited: LiveInheritedGenesis = {
+    parentRunId: requiredString(value.parentRunId, "inherited.parentRunId"),
+    parentEventHash: requiredString(value.parentEventHash, "inherited.parentEventHash"),
+    parentStateHash: requiredString(value.parentStateHash, "inherited.parentStateHash"),
+    genesisStateHash: requiredString(value.genesisStateHash, "inherited.genesisStateHash"),
+    startTick: nonNegativeInteger(value.startTick, "inherited.startTick"),
+  };
+  if (inherited.startTick !== state.tick) {
+    throw new Error("inherited.startTick must equal the tick the parent epoch ended at");
+  }
+  for (const key of Object.keys(value)) {
+    if (!["parentRunId", "parentEventHash", "parentStateHash", "genesisStateHash", "startTick"].includes(key)) {
+      throw new Error(`run.started inherited contains unknown field ${key}`);
+    }
+  }
+  return inherited;
+}
+
 function defaultPhysics(): PhysicsState {
   return {
     resourcePricePpm: {
@@ -788,7 +1109,7 @@ function parseTask(value: Record<string, unknown>): LabTaskState {
   if (!["available", "claimed", "submitted", "completed", "expired"].includes(status)) throw new Error(`Invalid task status ${status}`);
   return {
     id: requiredString(value.id, "task.id"),
-    family: requiredString(value.family, "task.family") as TaskFamily,
+    family: requiredString(value.family, "task.family") as LiveTaskFamily,
     input: cloneJsonValue(requiredJsonValue(value.input, "task.input")),
     createdTick: nonNegativeInteger(value.createdTick, "task.createdTick"),
     deadlineTick: nonNegativeInteger(value.deadlineTick, "task.deadlineTick"),

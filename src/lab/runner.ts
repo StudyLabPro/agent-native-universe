@@ -23,10 +23,16 @@ import {
   attestRunEvidence,
   verifyRunEvidenceAttestation,
 } from "./evidence-attestation.js";
-import { LlmRouter, OpenAICompatibleProvider } from "../v1/economy-llm.js";
+import { LlmRouter, OpenAICompatibleProvider, assertRequestOverrides } from "../v1/economy-llm.js";
+import type { JsonObject } from "../core/types.js";
 import { LlmCognition, type CognitionPort } from "./cognition.js";
 import { GenesisRunPausedError, runGenesis } from "./genesis.js";
-import { LlmGateway } from "./gateway.js";
+import {
+  LiveCognition,
+  assertLiveTiersSpec,
+  type LiveTiersSpec,
+} from "./live/live-cognition.js";
+import { LLM_GATEWAY_FATAL_EXIT_CODE, LlmGateway, type LlmGatewayMeteringFailureMode } from "./gateway.js";
 import { startObserverServer } from "./observer.js";
 import {
   MAX_POPULATION_PARALLELISM,
@@ -36,12 +42,56 @@ import {
 } from "./population.js";
 import { assertMatchedExposures } from "./randomization.js";
 import { ReplayEngine } from "./replay.js";
+import { LIVE_UNIVERSE_ID, assertCanaryUniverseId } from "./live/identity.js";
+import {
+  runLiveEpoch,
+  type LiveUniverseOptions,
+} from "./live/epoch.js";
+import {
+  LiveSupervisor,
+  LIVE_DEFAULT_OUTAGE_TICKS,
+  LIVE_DEFAULT_PROBE_INTERVAL_MS,
+  type LiveSupervisorOptions,
+} from "./live/supervisor.js";
+import { FileTaskSource } from "./live/task-source.js";
+import { InboxEvaluator, LlmEvaluator } from "./live/evaluator-port.js";
+import { FilePressureSource } from "./live/physics-inbox.js";
 import type { LogicalPolicy } from "./policy-schedule.js";
-import type { GenesisConfig, RunSummary } from "./types.js";
+import {
+  LAB_EXPERIMENT_IDS,
+  LAB_LIVE_CANARY_EXPERIMENT_ID,
+  LAB_LIVE_EXPERIMENT_ID,
+  LAB_SCIENCE_EXPERIMENT_ID,
+  LIVE_THINK_TIERS,
+  isLabExperimentId,
+  type GenesisConfig,
+  type LabExperimentId,
+  type RunSummary,
+} from "./types.js";
 
 const DEFAULT_DATA_DIR = "runs";
-const DEFAULT_EXPERIMENT_ID = "genesis-1";
+const DEFAULT_EXPERIMENT_ID = LAB_SCIENCE_EXPERIMENT_ID;
 const DEFAULT_UNIVERSE_ID = "U0001";
+const DEFAULT_CANARY_UNIVERSE_ID = "U0901";
+
+/**
+ * Per-command experiment allowlist (design §4.A). The scientific instruments
+ * (`population`, `baselines`) accept only the scientific identity; the
+ * `genesis-1` command additionally accepts the engineering canary, but only
+ * on the cognitive cohort path (`--cohort B|C`, arm A); `live` accepts only
+ * `genesis-live`; the evidence readers accept every registered identity.
+ */
+const COMMAND_EXPERIMENTS: Readonly<Record<string, readonly LabExperimentId[]>> = Object.freeze({
+  run: [LAB_SCIENCE_EXPERIMENT_ID],
+  population: [LAB_SCIENCE_EXPERIMENT_ID],
+  baselines: [LAB_SCIENCE_EXPERIMENT_ID],
+  "genesis-1": [LAB_SCIENCE_EXPERIMENT_ID, LAB_LIVE_CANARY_EXPERIMENT_ID],
+  live: [LAB_LIVE_EXPERIMENT_ID],
+  replay: LAB_EXPERIMENT_IDS,
+  attest: LAB_EXPERIMENT_IDS,
+  "verify-attestation": LAB_EXPERIMENT_IDS,
+  serve: LAB_EXPERIMENT_IDS,
+});
 const DEFAULT_OBSERVER_HOST = "0.0.0.0";
 const DEFAULT_OBSERVER_PORT = 3_000;
 const MAX_PATH_BYTES = 4_096;
@@ -112,10 +162,30 @@ const VERIFY_ATTESTATION_OPTIONS = new Set([
   "expected",
 ]);
 const SERVE_OPTIONS = new Set(["auth-token-file", "data-dir", "host", "port"]);
+const LIVE_OPTIONS = new Set([
+  "accept-parent-engine",
+  "config",
+  "data-dir",
+  "epoch-ticks",
+  "epochs",
+  "experiment",
+  "min-free-bytes",
+  "min-tick-ms",
+  "no-compaction",
+  "outage-ticks",
+  "physics-inbox",
+  "probe-interval-ms",
+  "recover-stale-lease",
+  "task-inbox",
+  "tiers",
+  "universe-id",
+  "verdict-inbox",
+]);
 const GATEWAY_OPTIONS = new Set([
-  "audit", "api-key-env", "api-key-file", "auth-token-file", "host", "max-audit-bytes",
-  "max-in-flight", "max-requests", "max-response-bytes", "max-total-tokens", "models", "port",
-  "rate-per-minute", "timeout-ms", "upstream",
+  "audit", "audit-rotate", "api-key-env", "api-key-file", "auth-token-file", "budget-window-ms", "host",
+  "max-audit-bytes", "max-in-flight", "max-requests", "max-requests-per-window", "max-response-bytes",
+  "max-tokens-per-window", "max-total-tokens", "metering-failure-mode", "models", "port",
+  "rate-per-minute", "state-file", "timeout-ms", "upstream",
 ]);
 
 interface JsonSink {
@@ -146,6 +216,7 @@ const HELP = {
     "genesis-1": "run one logical Genesis-1 universe",
     baselines: "run the §33 control arms on one seed and compare them",
     population: "run a bounded population of independent universes",
+    live: "run the Genesis-Live universe as a chain of attested epochs, under the outage and disk guards",
     replay: "replay one universe from its append-only evidence",
     attest: "create or recover a deterministic final evidence attestation",
     "verify-attestation": "verify evidence and an externally published commitment",
@@ -168,6 +239,7 @@ const HELP = {
     "anu lab verify-attestation --data-dir ./runs --universe-id U0001 --run-id RUN_ID --expected sha256:HASH",
     "anu lab serve --data-dir ./runs --host 0.0.0.0 --port 3000 [--auth-token-file PATH]",
     "anu lab gateway --upstream https://host/v1 --api-key-file /run/secrets/provider-key --models kimi-k2-6 --max-total-tokens 200000",
+    "anu lab live --data-dir /var/lib/anu-live --config ./experiments/genesis-live/config.json --outage-ticks 3 --min-free-bytes 21474836480",
   ],
 } as const;
 
@@ -207,6 +279,9 @@ export async function runLabCli(
         return 0;
       case "baselines":
         await executeBaselines(argv.slice(1), io);
+        return 0;
+      case "live":
+        await executeLive(argv.slice(1), io);
         return 0;
       case "replay":
         await executeReplay(argv.slice(1), io);
@@ -255,7 +330,7 @@ async function executePopulation(
     return;
   }
 
-  const config = await configuredGenesis(options.values);
+  const config = await configuredGenesis(options.values, invokedCommand);
   const runsRoot = optionPath(options.values, "data-dir", DEFAULT_DATA_DIR);
   const universes = optionInteger(
     options.values,
@@ -311,12 +386,36 @@ async function executeGenesis(argv: readonly string[], io: LabCliIo): Promise<vo
   }
 
   const arm = parseBaselineArm(options.values.get("arm"));
-  const config = applyBaselineArm(await configuredGenesis(options.values), arm);
+  const config = applyBaselineArm(await configuredGenesis(options.values, "genesis-1"), arm);
   const runsRoot = optionPath(options.values, "data-dir", DEFAULT_DATA_DIR);
-  const universeId = optionUniverseId(options.values, "universe-id", DEFAULT_UNIVERSE_ID);
+  const canary = config.experimentId === LAB_LIVE_CANARY_EXPERIMENT_ID;
+  const universeId = optionUniverseId(
+    options.values,
+    "universe-id",
+    canary ? DEFAULT_CANARY_UNIVERSE_ID : DEFAULT_UNIVERSE_ID,
+  );
+  // The canary is the cognitive cohort path under its own identity: it needs
+  // a model (--cohort B|C), it is never a logical arm, and its universes are
+  // numbered from U0901 so they can never be mistaken for a population member.
+  const cohortOption = options.values.get("cohort");
+  if (canary) {
+    if (cohortOption === undefined || cohortOption.toUpperCase() === "A") {
+      throw new CliUsageError(
+        `--experiment ${LAB_LIVE_CANARY_EXPERIMENT_ID} requires --cohort B or C; an engineering canary is never a logical arm`,
+      );
+    }
+    if (arm !== "A") {
+      throw new CliUsageError(`--experiment ${LAB_LIVE_CANARY_EXPERIMENT_ID} runs arm A only; control arms stay scientific`);
+    }
+    try {
+      assertCanaryUniverseId(universeId);
+    } catch (error) {
+      throw new CliUsageError(safeErrorMessage(error));
+    }
+  }
   const shutdown = installRunAbortController();
   try {
-    const cognition = await createCohortCognition(options.values.get("cohort"));
+    const cognition = await createCohortCognition(cohortOption);
     if (cognition !== undefined && arm !== "A") {
       throw new CliUsageError("--cohort applies to arm A only; a control arm that thinks with a model is not a control");
     }
@@ -336,13 +435,16 @@ async function executeGenesis(argv: readonly string[], io: LabCliIo): Promise<vo
     });
   } catch (error) {
     if (error instanceof Error && /does not support deterministic resume/.test(error.message)) {
-      // Cohort and control-arm policies fail closed on resume by design (and
-      // resume itself is unsound until the evaluator's oracle map is rebuilt
-      // on restore). Fail with the recovery path instead of a bare engine error.
+      // Only a policy without checkpointable RNG state fails closed here now:
+      // the manifest-bound neutral policy and any cognitive cohort (its
+      // fallback IS the neutral policy) both resume soundly, oracle map
+      // included. A fixed-routing baseline (arm D, E or F) has no RNG state
+      // to checkpoint in the first place, so it still cannot resume.
       throw new CliUsageError(
-        "This run was interrupted earlier and cannot resume (only unresumed neutral runs "
-        + `support it). Delete ${runsRoot}/${config.experimentId}/${universeId}/ and rerun `
-        + "to redo the run from genesis under the same deterministic identity.",
+        "This run was interrupted earlier and cannot resume (its policy has no "
+        + "checkpointable decision state — a fixed-routing baseline arm, typically). "
+        + `Delete ${runsRoot}/${config.experimentId}/${universeId}/ and rerun to redo `
+        + "the run from genesis under the same deterministic identity.",
       );
     }
     if (!(error instanceof GenesisRunPausedError)) throw error;
@@ -426,7 +528,7 @@ async function executeBaselines(argv: readonly string[], io: LabCliIo): Promise<
     return;
   }
 
-  const config = await configuredGenesis(options.values);
+  const config = await configuredGenesis(options.values, "baselines");
   const design = options.values.get("design") ?? "paired-v2";
   if (design === "paired-v2") config.randomization = design;
   else if (design !== "legacy-v1" || config.randomization !== undefined) {
@@ -502,13 +604,15 @@ async function executeBaselines(argv: readonly string[], io: LabCliIo): Promise<
     writeJson(io.stdout, { command: "baselines", status: "completed", path, comparison });
   } catch (error) {
     if (error instanceof Error && /does not support deterministic resume/.test(error.message)) {
-      // A previously interrupted control arm left a durable checkpoint that
-      // baseline policies refuse to resume by design. Fail with the recovery
-      // path instead of a bare engine error.
+      // A previously interrupted fixed-routing baseline arm (D, E or F) left
+      // a durable checkpoint: those policies have no RNG state to checkpoint
+      // in the first place, so they still fail closed on resume by design.
+      // Arms A and C use the manifest-bound neutral policy and resume fine.
       throw new CliUsageError(
         "A control arm was interrupted earlier and cannot resume "
-        + "(baseline policies fail closed on resume). Delete that arm's run directory "
-        + `under ${runsRoot}/${config.experimentId}/ and rerun to redo the arm from genesis.`,
+        + "(fixed-routing baseline policies have no checkpointable decision state). "
+        + `Delete that arm's run directory under ${runsRoot}/${config.experimentId}/ `
+        + "and rerun to redo the arm from genesis.",
       );
     }
     if (!(error instanceof GenesisRunPausedError)) throw error;
@@ -556,17 +660,22 @@ async function createCohortCognition(raw: string | undefined): Promise<Cognition
   if (!baseUrl || !model) {
     throw new Error(`Cohort ${cohort} requires ANU_LLM_BASE_URL and ANU_LLM_MODEL`);
   }
+  // One timeout governs the consultation end to end: the provider's own
+  // timeout matches the port's so neither can silently shorten the other.
+  const timeoutMs = positiveEnv("ANU_LLM_TIMEOUT_MS", 120_000);
   const router = new LlmRouter();
   router.register(new OpenAICompatibleProvider({
     baseUrl,
     defaultModel: model,
     ...(apiKey === undefined ? {} : { apiKey }),
-    timeoutMs: 180_000,
+    timeoutMs,
+    cooldownMs: positiveEnv("ANU_LLM_COOLDOWN_MS", 30_000),
   }));
   // A direct provider is identified by its endpoint host. A gateway deployment
   // supplies ANU_LLM_IDENTITY_URL so the manifest binds the gateway's hash of
   // the real upstream rather than the gateway service name.
   const treatmentIdentity = await resolveCognitionTreatmentIdentity(baseUrl, model);
+  const requestOverrides = parseRequestOverridesEnv(process.env.ANU_LLM_REQUEST_OVERRIDES);
   return new LlmCognition({
     cohort,
     completion: router,
@@ -574,7 +683,127 @@ async function createCohortCognition(raw: string | undefined): Promise<Cognition
     agentsPerTick: positiveEnv("ANU_LLM_AGENTS_PER_TICK", 4),
     concurrency: positiveEnv("ANU_LLM_CONCURRENCY", 4),
     maxTokens: positiveEnv("ANU_LLM_MAX_TOKENS", 2_048),
+    timeoutMs,
+    contentByteBudget: positiveEnv("ANU_LLM_CONTENT_BYTE_BUDGET", 65_536),
+    ...(requestOverrides === undefined ? {} : { requestOverrides }),
   });
+}
+
+/**
+ * Builds the Genesis-Live cognition port from environment configuration
+ * (design §4.D; phase L1b). Mirrors `createCohortCognition`'s wiring pattern
+ * — same secret handling, same gateway-identity resolution — but for the
+ * live tiers rather than a single cohort model. `ANU_LIVE_TIERS` absent means
+ * this build is not configured for a live consultation loop; the caller
+ * decides what that means (phase L3's `live` command is not implemented in
+ * this build regardless, so this function exists to be called from there,
+ * not from anywhere reachable today).
+ *
+ * One `LlmRouter` carries all three tiers' providers, each tagged with its
+ * own `tier:<name>` capability so `LiveCognition` can require exactly one of
+ * them per consultation (see `live-cognition.ts`'s module doc) — the "one
+ * LlmRouter, three deployments" wiring the design calls for, without letting
+ * an unhealthy tier's circuit silently reroute a consultation to a different
+ * model.
+ */
+export async function createLiveCognition(tiersJson?: string): Promise<LiveCognition | undefined> {
+  const raw = tiersJson ?? process.env.ANU_LIVE_TIERS;
+  if (raw === undefined) return undefined;
+  const tiers = parseLiveTiersEnv(raw);
+
+  const apiKeyFile = process.env.ANU_LLM_API_KEY_FILE;
+  if (apiKeyFile !== undefined && process.env.ANU_LLM_API_KEY !== undefined) {
+    throw new Error("Set only one of ANU_LLM_API_KEY and ANU_LLM_API_KEY_FILE");
+  }
+  const apiKey = apiKeyFile === undefined
+    ? process.env.ANU_LLM_API_KEY
+    : await readSecretFile(safePath(apiKeyFile, "ANU_LLM_API_KEY_FILE"), "LLM API key");
+  const baseUrl = process.env.ANU_LLM_BASE_URL;
+  if (!baseUrl) throw new Error("Live cognition requires ANU_LLM_BASE_URL");
+
+  const router = new LlmRouter();
+  for (const tier of LIVE_THINK_TIERS) {
+    const config = tiers[tier];
+    router.register(new OpenAICompatibleProvider({
+      baseUrl,
+      defaultModel: config.model,
+      ...(apiKey === undefined ? {} : { apiKey }),
+      timeoutMs: config.timeoutMs,
+      cooldownMs: positiveEnv("ANU_LLM_COOLDOWN_MS", 30_000),
+      id: `live-${tier}`,
+      capabilities: ["chat", "json", `tier:${tier}`],
+    }));
+  }
+
+  // The three tiers share one gateway; each model's identity resolution also
+  // confirms the gateway allows that specific model.
+  let gatewayIdentity: string | undefined;
+  for (const tier of LIVE_THINK_TIERS) {
+    const identity = await resolveCognitionTreatmentIdentity(baseUrl, tiers[tier].model);
+    if (gatewayIdentity === undefined) gatewayIdentity = identity;
+    else if (gatewayIdentity !== identity) {
+      throw new Error("Live cognition tiers resolved to different gateway identities");
+    }
+  }
+
+  return new LiveCognition({
+    completion: router,
+    tiers,
+    gatewayIdentity: gatewayIdentity!,
+    contentByteBudget: positiveEnv("ANU_LLM_CONTENT_BYTE_BUDGET", 65_536),
+  });
+}
+
+/**
+ * `ANU_LIVE_TIERS` is a JSON object `{fast,standard,deliberate}`, each with
+ * `model`, `maxTokens`, `timeoutMs`, `concurrency`, `pricePpm` and an
+ * optional `requestOverrides` (the same `ANU_LLM_REQUEST_OVERRIDES` shape,
+ * per tier — e.g. `{"reasoning_effort":"low"}` for `gpt-oss-120b`). Validated
+ * by `assertLiveTiersSpec` in `live-cognition.ts`, the same function the port
+ * itself validates its `tiers` option with, so the CLI and the port can never
+ * disagree about what is acceptable.
+ */
+function parseLiveTiersEnv(raw: string): LiveTiersSpec {
+  if (Buffer.byteLength(raw, "utf8") > 16_384) {
+    throw new Error("ANU_LIVE_TIERS must not exceed 16384 bytes");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("ANU_LIVE_TIERS must be a JSON object");
+  }
+  try {
+    return assertLiveTiersSpec(parsed);
+  } catch (error) {
+    throw new Error(`ANU_LIVE_TIERS: ${safeErrorMessage(error)}`);
+  }
+}
+
+/**
+ * `ANU_LLM_REQUEST_OVERRIDES` is a JSON object merged into every completion
+ * request (e.g. `{"reasoning_effort":"low"}`). It is hashed into the cognition
+ * id by the port, so it can never change what a model contributes without
+ * changing the run identity.
+ */
+function parseRequestOverridesEnv(raw: string | undefined): JsonObject | undefined {
+  if (raw === undefined) return undefined;
+  if (Buffer.byteLength(raw, "utf8") > 4_096) {
+    throw new Error("ANU_LLM_REQUEST_OVERRIDES must not exceed 4096 bytes");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("ANU_LLM_REQUEST_OVERRIDES must be a JSON object");
+  }
+  let overrides: JsonObject;
+  try {
+    overrides = assertRequestOverrides(parsed);
+  } catch (error) {
+    throw new Error(`ANU_LLM_REQUEST_OVERRIDES: ${safeErrorMessage(error)}`);
+  }
+  return Object.keys(overrides).length === 0 ? undefined : overrides;
 }
 
 async function resolveCognitionTreatmentIdentity(baseUrl: string, model: string): Promise<string> {
@@ -650,6 +879,286 @@ function positiveEnv(name: string, fallback: number): number {
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
   return value;
+}
+
+/**
+ * `anu lab live` — the Genesis-Live supervisor (design §4.H, phase L3c).
+ *
+ * The command owns no engine of its own. It resolves the universe's physics,
+ * the cognition port, the three recorded-input ports and the two guards, then
+ * hands them to `runLiveEpoch` and reports each epoch as one JSON line. The
+ * epoch spine, the boundary and the chain are `src/lab/live/epoch.ts`; the
+ * guards are `src/lab/live/supervisor.ts`.
+ *
+ * Two surfaces configure it, and they mean different things:
+ *
+ *  - **the config** (`--config`, `experiments/genesis-live/config.json`) is
+ *    the universe's *physics*. Every value in it is hashed into `configHash`
+ *    and therefore into every epoch's `runId`. Changing one starts a
+ *    differently-identified chain.
+ *  - **the flags and `ANU_LIVE_*`** are *deployment*: which provider, which
+ *    inbox files, how patient the guards are. None of them is hashed, and none
+ *    of them may change what an epoch's evidence says. The one exception is
+ *    documented as such: the tier a model is consulted at is chosen from
+ *    `ANU_LIVE_TIERS` and is recorded as an input, exactly like the answer.
+ *
+ * Without `--epochs` the universe runs until SIGINT/SIGTERM, which pauses it
+ * at a tick boundary — the shape a `restart: unless-stopped` container needs.
+ */
+async function executeLive(argv: readonly string[], io: LabCliIo): Promise<void> {
+  const options = parseOptions(argv, LIVE_OPTIONS);
+  if (options.help) {
+    writeJson(io.stdout, {
+      command: "live",
+      status: "ok",
+      usage: `anu lab live [--data-dir PATH] [--experiment ${LAB_LIVE_EXPERIMENT_ID}] [--universe-id ${LIVE_UNIVERSE_ID}]`
+        + " [--config PATH] [--epoch-ticks N] [--epochs N] [--tiers PATH]"
+        + " [--task-inbox PATH] [--verdict-inbox PATH] [--physics-inbox PATH]"
+        + " [--outage-ticks N] [--min-free-bytes N] [--probe-interval-ms N] [--min-tick-ms N]"
+        + " [--recover-stale-lease true] [--accept-parent-engine VERSION] [--no-compaction true]",
+      options: {
+        "--data-dir": "evidence root; the universe lives at <data-dir>/genesis-live/<universe-id>/ (default: ./runs)",
+        "--experiment": `only ${LAB_LIVE_EXPERIMENT_ID}; the scientific track and the canary are refused`,
+        "--universe-id": `universe of this chain (default: ${LIVE_UNIVERSE_ID})`,
+        "--config": "universe physics in epoch-0 shape (default: the built-in safe config is NOT live; supply experiments/genesis-live/config.json)",
+        "--epoch-ticks": "override live.epochTicks; part of configHash, so it changes the identity of every epoch",
+        "--epochs": "stop after this many epochs (default: run until SIGINT/SIGTERM pauses at a tick boundary)",
+        "--tiers": `JSON file in ${"ANU_LIVE_TIERS"} shape; without it the tiers come from ${"ANU_LIVE_TIERS"} itself`,
+        "--task-inbox": "recorded external work (tasks/inbox.jsonl); requires a grader",
+        "--verdict-inbox": "recorded verdicts (verdicts/inbox.jsonl); the alternative to a grader model",
+        "--physics-inbox": "recorded operator physics (physics/inbox.jsonl); pressures only, never addressed to an agent",
+        "--outage-ticks": `consecutive ticks with no consulted answer before the universe pauses at a tick boundary (default: ${LIVE_DEFAULT_OUTAGE_TICKS}; 0 disables)`,
+        "--min-free-bytes": "free bytes of the evidence volume below which the universe pauses (default: 0, the guard is off)",
+        "--probe-interval-ms": `milliseconds between recovery probes while paused (default: ${LIVE_DEFAULT_PROBE_INTERVAL_MS})`,
+        "--min-tick-ms": "pacing: at most one tick per this many milliseconds of real time (default: 0, unpaced); never enters the evidence",
+        "--recover-stale-lease": "take over a writer lease this process can prove stale (a crashed epoch)",
+        "--accept-parent-engine": "continue a chain whose parent epoch was produced by this engine version",
+        "--no-compaction": "inherit a parent's final state verbatim instead of compacting it with the archive windows",
+      },
+      environment: {
+        ANU_LIVE_TIERS: "JSON {fast,standard,deliberate} of {model,maxTokens,timeoutMs,concurrency,pricePpm}; required — a live epoch has no unsteered fallback",
+        ANU_LLM_BASE_URL: "the gateway; the universe never holds a provider key",
+        ANU_LLM_API_KEY_FILE: "or ANU_LLM_API_KEY, when the gateway itself demands a bearer",
+        ANU_LLM_IDENTITY_URL: "gateway identity endpoint; its hash, not the service name, enters cognitionId",
+        ANU_LIVE_GRADER_MODEL: "grader model for recorded external work, consulted through the same gateway",
+        ANU_LIVE_TASK_INBOX: "default for --task-inbox",
+        ANU_LIVE_VERDICT_INBOX: "default for --verdict-inbox",
+        ANU_LIVE_PHYSICS_INBOX: "default for --physics-inbox",
+        ANU_LIVE_OUTAGE_TICKS: "default for --outage-ticks",
+        ANU_LIVE_MIN_FREE_BYTES: "default for --min-free-bytes",
+        ANU_LIVE_PROBE_INTERVAL_MS: "default for --probe-interval-ms",
+        ANU_LIVE_MIN_TICK_MS: "default for --min-tick-ms",
+      },
+      notes: [
+        `Only experiment ${LAB_LIVE_EXPERIMENT_ID} may run live; the scientific track and the canary are refused.`,
+        "A guard that trips pauses the universe at the next tick boundary, never mid-tick: the tick finishes, its"
+        + " checkpoint reaches disk, and nothing at all is committed while the pause lasts.",
+        "The guards observe free space and provider health outside the world. Nothing they observe enters the"
+        + " evidence, and a paused-and-resumed epoch writes what an uninterrupted one would have written.",
+      ],
+    });
+    return;
+  }
+
+  const requested = options.values.get("experiment") ?? LAB_LIVE_EXPERIMENT_ID;
+  assertExperimentAllowed("live", requested);
+  const configPath = options.values.get("config");
+  if (configPath === undefined) {
+    throw new CliUsageError(
+      `anu lab live requires --config: the built-in config is ${LAB_SCIENCE_EXPERIMENT_ID},`
+      + " and a live universe's physics are its identity (experiments/genesis-live/config.json)",
+    );
+  }
+  const config = await configuredGenesis(options.values, "live");
+  assertExperimentAllowed("live", config.experimentId);
+  const dataRoot = optionPath(options.values, "data-dir", DEFAULT_DATA_DIR);
+  const universeId = optionUniverseId(options.values, "universe-id", LIVE_UNIVERSE_ID);
+  const epochTicks = optionalInteger(options.values, "epoch-ticks", 1, MAX_TICKS);
+  if (epochTicks !== undefined) config.live = { ...config.live!, epochTicks };
+  const epochs = optionalInteger(options.values, "epochs", 1, MAX_LIVE_EPOCHS);
+  // Deployment values are parsed before anything reaches a provider or the
+  // disk, so a mistyped guard is a usage error and not a half-started epoch.
+  const outageTicks = optionalInteger(options.values, "outage-ticks", 0, MAX_TICKS)
+    ?? environmentInteger("ANU_LIVE_OUTAGE_TICKS", LIVE_DEFAULT_OUTAGE_TICKS, 0);
+  const minFreeBytes = optionalInteger(options.values, "min-free-bytes", 0, Number.MAX_SAFE_INTEGER)
+    ?? environmentInteger("ANU_LIVE_MIN_FREE_BYTES", 0, 0);
+  const probeIntervalMs = optionalInteger(options.values, "probe-interval-ms", 1, MAX_PROBE_INTERVAL_MS)
+    ?? environmentInteger("ANU_LIVE_PROBE_INTERVAL_MS", LIVE_DEFAULT_PROBE_INTERVAL_MS, 1);
+  const minTickMs = optionalInteger(options.values, "min-tick-ms", 0, MAX_PROBE_INTERVAL_MS)
+    ?? environmentInteger("ANU_LIVE_MIN_TICK_MS", 0, 0);
+  const compaction = optionFlag(options.values, "no-compaction") ? "none" : "windows";
+  const recoverStaleLease = optionFlag(options.values, "recover-stale-lease");
+
+  const cognition = await createLiveCognition(await optionalTiersJson(options.values));
+  if (cognition === undefined) {
+    throw new CliUsageError(
+      "anu lab live requires the live tiers: set ANU_LIVE_TIERS or pass --tiers PATH."
+      + " A live epoch is steered by a model at every tick; there is no unsteered live run.",
+    );
+  }
+  const taskInbox = optionalInboxPath(options.values, "task-inbox", "ANU_LIVE_TASK_INBOX");
+  const verdictInbox = optionalInboxPath(options.values, "verdict-inbox", "ANU_LIVE_VERDICT_INBOX");
+  const physicsInbox = optionalInboxPath(options.values, "physics-inbox", "ANU_LIVE_PHYSICS_INBOX");
+  const evaluator = verdictInbox !== undefined
+    ? new InboxEvaluator(verdictInbox)
+    : await createLiveEvaluator();
+  if (taskInbox !== undefined && evaluator === undefined) {
+    throw new CliUsageError(
+      "Recorded external work has no oracle: pass --verdict-inbox or set ANU_LIVE_GRADER_MODEL",
+    );
+  }
+
+  const shutdown = installRunAbortController();
+  const universeOptions: LiveUniverseOptions = {
+    dataRoot,
+    universeId,
+    config,
+    cognition,
+    signal: shutdown.signal,
+    archive: { compaction },
+    supervisor: {
+      outageTicks,
+      minFreeBytes,
+      probeIntervalMs,
+      minTickMs,
+      onPause: (pause) => writeJson(io.stdout, {
+        command: "live", status: "paused", universeId, ...pause,
+      }),
+      onResume: (pause) => writeJson(io.stdout, {
+        command: "live", status: "resumed", universeId, reason: pause.reason,
+      }),
+    },
+    ...(taskInbox === undefined ? {} : { taskSource: new FileTaskSource(taskInbox) }),
+    ...(evaluator === undefined ? {} : { evaluator }),
+    ...(physicsInbox === undefined ? {} : { pressureSource: new FilePressureSource(physicsInbox) }),
+    ...(recoverStaleLease ? { recoverStaleLease: true } : {}),
+    ...(options.values.has("accept-parent-engine")
+      ? { acceptParentEngine: options.values.get("accept-parent-engine")! }
+      : {}),
+  };
+
+  // One supervisor for the whole life of this process: the outage clock and the
+  // disk floor belong to the deployment, not to an epoch.
+  const supervisor = new LiveSupervisor(dataRoot, universeOptions.supervisor as LiveSupervisorOptions);
+  const shared: LiveUniverseOptions = { ...universeOptions, supervisor };
+  try {
+    for (let index = 0; epochs === undefined || index < epochs; index += 1) {
+      if (shutdown.signal.aborted) break;
+      const result = await runLiveEpoch(shared);
+      writeJson(io.stdout, {
+        command: "live",
+        status: "epoch",
+        universeId,
+        epoch: result.epoch,
+        runId: result.runId,
+        startTick: result.startTick,
+        ticks: result.ticks,
+        events: result.summary.events,
+        commitment: result.link.commitment,
+      });
+    }
+    writeJson(io.stdout, { command: "live", status: "stopped", universeId });
+  } catch (error) {
+    if (!(error instanceof GenesisRunPausedError)) throw error;
+    writeJson(io.stdout, {
+      command: "live",
+      status: "paused",
+      universeId,
+      reason: "signal",
+      runId: error.runId,
+      tick: error.tick,
+    });
+  } finally {
+    shutdown.cleanup();
+  }
+}
+
+const MAX_LIVE_EPOCHS = 1_000_000;
+const MAX_PROBE_INTERVAL_MS = 86_400_000;
+
+/** `--tiers PATH`, read as the JSON `ANU_LIVE_TIERS` would have carried. */
+async function optionalTiersJson(values: ReadonlyMap<string, string>): Promise<string | undefined> {
+  const path = values.get("tiers");
+  if (path === undefined) return undefined;
+  return readSecretFile(safePath(path, "tiers"), "live tiers");
+}
+
+function optionalInboxPath(
+  values: ReadonlyMap<string, string>,
+  name: string,
+  environmentName: string,
+): string | undefined {
+  const raw = values.get(name) ?? process.env[environmentName];
+  if (raw === undefined) return undefined;
+  return safePath(raw, name);
+}
+
+/** A boolean flag in this CLI's `--name true` shape. */
+function optionFlag(values: ReadonlyMap<string, string>, name: string): boolean {
+  const raw = values.get(name);
+  if (raw === undefined) return false;
+  if (raw !== "true" && raw !== "false") throw new CliUsageError(`--${name} must be true or false`);
+  return raw === "true";
+}
+
+function environmentInteger(name: string, fallback: number, minimum: number): number {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  if (!/^(0|[1-9][0-9]*)$/.test(raw)) throw new CliUsageError(`${name} must be an integer`);
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < minimum) {
+    throw new CliUsageError(`${name} must be at least ${minimum}`);
+  }
+  return parsed;
+}
+
+/**
+ * The grader of recorded external work, through the same gateway the cognition
+ * tiers use — one egress, one budget, one audit. Absent unless
+ * `ANU_LIVE_GRADER_MODEL` names a model, in which case an epoch grades only
+ * calibration work and names the hidden oracle as its evaluator.
+ */
+export async function createLiveEvaluator(): Promise<LlmEvaluator | undefined> {
+  const model = process.env.ANU_LIVE_GRADER_MODEL;
+  if (model === undefined) return undefined;
+  const baseUrl = process.env.ANU_LLM_BASE_URL;
+  if (!baseUrl) throw new Error("A live grader requires ANU_LLM_BASE_URL");
+  const apiKeyFile = process.env.ANU_LLM_API_KEY_FILE;
+  if (apiKeyFile !== undefined && process.env.ANU_LLM_API_KEY !== undefined) {
+    throw new Error("Set only one of ANU_LLM_API_KEY and ANU_LLM_API_KEY_FILE");
+  }
+  const apiKey = apiKeyFile === undefined
+    ? process.env.ANU_LLM_API_KEY
+    : await readSecretFile(safePath(apiKeyFile, "ANU_LLM_API_KEY_FILE"), "LLM API key");
+  const router = new LlmRouter();
+  router.register(new OpenAICompatibleProvider({
+    baseUrl,
+    defaultModel: model,
+    ...(apiKey === undefined ? {} : { apiKey }),
+    timeoutMs: positiveEnv("ANU_LIVE_GRADER_TIMEOUT_MS", 120_000),
+    cooldownMs: positiveEnv("ANU_LLM_COOLDOWN_MS", 30_000),
+    id: "live-grader",
+    capabilities: ["chat", "json", "grader"],
+  }));
+  return new LlmEvaluator({
+    completion: router,
+    model,
+    maxTokens: positiveEnv("ANU_LIVE_GRADER_MAX_TOKENS", 512),
+  });
+}
+
+function assertExperimentAllowed(command: string, experimentId: string): void {
+  if (!isLabExperimentId(experimentId)) {
+    throw new CliUsageError(
+      `Unsupported experiment: ${experimentId}; registered experiments are ${LAB_EXPERIMENT_IDS.join(", ")}`,
+    );
+  }
+  const allowed = COMMAND_EXPERIMENTS[command];
+  if (allowed === undefined || !allowed.includes(experimentId)) {
+    throw new CliUsageError(
+      `Experiment ${experimentId} is not allowed for ${command}; allowed: ${(allowed ?? []).join(", ")}`,
+    );
+  }
 }
 
 async function executeReplay(argv: readonly string[], io: LabCliIo): Promise<void> {
@@ -802,7 +1311,10 @@ async function readSecretFile(path: string, label: string): Promise<string> {
   }
 }
 
-async function configuredGenesis(options: ReadonlyMap<string, string>): Promise<GenesisConfig> {
+async function configuredGenesis(
+  options: ReadonlyMap<string, string>,
+  command: string,
+): Promise<GenesisConfig> {
   const configPath = options.get("config");
   if (configPath !== undefined) await validateConfigPath(safePath(configPath, "config"));
   const config = await loadGenesisConfig(
@@ -810,11 +1322,24 @@ async function configuredGenesis(options: ReadonlyMap<string, string>): Promise<
   );
 
   const requestedExperiment = options.get("experiment");
-  if (requestedExperiment !== undefined && requestedExperiment !== config.experimentId) {
-    throw new CliUsageError(
-      `--experiment ${requestedExperiment} does not match config experiment ${config.experimentId}`,
-    );
+  if (requestedExperiment !== undefined) {
+    assertExperimentAllowed(command, requestedExperiment);
+    if (requestedExperiment !== config.experimentId) {
+      // The canary borrows the genesis-1 physics under its own identity, so
+      // the built-in (or any genesis-1) config may be relabelled for it. Every
+      // other mismatch stays a refusal: an identity is never guessed.
+      const canaryRelabel = command === "genesis-1"
+        && config.experimentId === LAB_SCIENCE_EXPERIMENT_ID
+        && requestedExperiment === LAB_LIVE_CANARY_EXPERIMENT_ID;
+      if (!canaryRelabel) {
+        throw new CliUsageError(
+          `--experiment ${requestedExperiment} does not match config experiment ${config.experimentId}`,
+        );
+      }
+      config.experimentId = requestedExperiment;
+    }
   }
+  assertExperimentAllowed(command, config.experimentId);
 
   const agents = optionalInteger(options, "agents", 1, 10_000);
   const ticks = optionalInteger(options, "ticks", 1, MAX_TICKS);
@@ -928,10 +1453,13 @@ async function validateConfigPath(path: string): Promise<void> {
   }
 }
 
+/** Evidence readers accept every registered identity; an unregistered one is refused. */
 function optionExperiment(options: ReadonlyMap<string, string>): string {
   const experiment = options.get("experiment") ?? DEFAULT_EXPERIMENT_ID;
-  if (experiment !== DEFAULT_EXPERIMENT_ID) {
-    throw new CliUsageError(`Unsupported experiment: ${experiment}`);
+  if (!isLabExperimentId(experiment)) {
+    throw new CliUsageError(
+      `Unsupported experiment: ${experiment}; registered experiments are ${LAB_EXPERIMENT_IDS.join(", ")}`,
+    );
   }
   return experiment;
 }
@@ -1053,11 +1581,15 @@ async function executeGateway(argv: readonly string[], io: LabCliIo): Promise<vo
       usage: "anu lab gateway --upstream URL [--api-key-file PATH | --api-key-env NAME] "
         + "[--auth-token-file PATH] [--models a,b] [--max-requests N] [--max-total-tokens N] "
         + "[--rate-per-minute N] [--max-in-flight N] [--max-response-bytes N] "
-        + "[--audit PATH] [--max-audit-bytes N] [--host HOST] [--port 0..65535] [--timeout-ms N]",
+        + "[--audit PATH] [--max-audit-bytes N] [--audit-rotate N] [--state-file PATH] "
+        + "[--budget-window-ms N] [--max-tokens-per-window N] [--max-requests-per-window N] "
+        + "[--metering-failure-mode latch|exit] [--host HOST] [--port 0..65535] [--timeout-ms N]",
       notes: [
         "The provider credential is read from a no-follow file or from the environment variable named by --api-key-env, never from an argument.",
         "Only POST /v1/chat/completions is forwarded; streaming is refused; the audit log holds metadata, never message content.",
-        "--max-total-tokens is a post-response stop threshold, not a hard billing cap; set the hard financial limit at the provider.",
+        "--max-total-tokens and --max-tokens-per-window are post-response stop thresholds, not hard billing caps; set the hard financial limit at the provider.",
+        "--state-file persists the counters and the budget window across restarts; --audit-rotate keeps N rotated audit files instead of failing closed at --max-audit-bytes.",
+        `--metering-failure-mode exit answers the failing request, writes the state file and exits with code ${LLM_GATEWAY_FATAL_EXIT_CODE} so a supervisor can restart the gateway with its budgets intact.`,
       ],
     });
     return;
@@ -1093,10 +1625,42 @@ async function executeGateway(argv: readonly string[], io: LabCliIo): Promise<vo
   const maxInFlight = optionalPositiveInteger(options.values, "max-in-flight");
   const maxResponseBytes = optionalPositiveInteger(options.values, "max-response-bytes");
   const maxAuditBytes = optionalPositiveInteger(options.values, "max-audit-bytes");
+  const auditRotate = optionalPositiveInteger(options.values, "audit-rotate");
   const timeoutMs = optionalPositiveInteger(options.values, "timeout-ms");
+  const budgetWindowMs = optionalPositiveInteger(options.values, "budget-window-ms");
+  const maxTokensPerWindow = optionalPositiveInteger(options.values, "max-tokens-per-window");
+  const maxRequestsPerWindow = optionalPositiveInteger(options.values, "max-requests-per-window");
   const audit = options.values.get("audit");
+  const stateFileOption = options.values.get("state-file");
+  const stateFile = stateFileOption === undefined ? undefined : safePath(stateFileOption, "state-file");
+  const rawFailureMode = options.values.get("metering-failure-mode");
+  if (rawFailureMode !== undefined && rawFailureMode !== "latch" && rawFailureMode !== "exit") {
+    throw new CliUsageError("--metering-failure-mode must be latch or exit");
+  }
+  const meteringFailureMode: LlmGatewayMeteringFailureMode = rawFailureMode ?? "latch";
+  if (auditRotate !== undefined && audit === undefined) {
+    throw new CliUsageError("--audit-rotate requires --audit");
+  }
+  if ((maxTokensPerWindow !== undefined || maxRequestsPerWindow !== undefined) && budgetWindowMs === undefined) {
+    throw new CliUsageError("--max-tokens-per-window and --max-requests-per-window require --budget-window-ms");
+  }
 
   let gateway: LlmGateway;
+  const onFatal = (reason: string): void => {
+    // The failing request has been answered and the state file written. Hand
+    // the process to its supervisor with a code that says "retry later", not
+    // "misconfigured": a restart continues the persisted budgets.
+    writeJson(io.stderr, {
+      command: "gateway",
+      status: "fatal",
+      reason,
+      exitCode: LLM_GATEWAY_FATAL_EXIT_CODE,
+      ...gateway.stats(),
+    });
+    const forceTimer = setTimeout(() => process.exit(LLM_GATEWAY_FATAL_EXIT_CODE), 10_000);
+    forceTimer.unref();
+    void gateway.close().finally(() => process.exit(LLM_GATEWAY_FATAL_EXIT_CODE));
+  };
   try {
     gateway = new LlmGateway({
       upstreamUrl: upstream,
@@ -1109,8 +1673,15 @@ async function executeGateway(argv: readonly string[], io: LabCliIo): Promise<vo
       ...(maxInFlight === undefined ? {} : { maxInFlight }),
       ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
       ...(maxAuditBytes === undefined ? {} : { maxAuditBytes }),
+      ...(auditRotate === undefined ? {} : { auditRotate }),
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
       ...(audit === undefined ? {} : { auditPath: safePath(audit, "audit") }),
+      ...(stateFile === undefined ? {} : { stateFile }),
+      ...(budgetWindowMs === undefined ? {} : { budgetWindowMs }),
+      ...(maxTokensPerWindow === undefined ? {} : { maxTokensPerWindow }),
+      ...(maxRequestsPerWindow === undefined ? {} : { maxRequestsPerWindow }),
+      meteringFailureMode,
+      ...(meteringFailureMode === "exit" ? { onFatal } : {}),
     });
   } catch (error) {
     throw new CliUsageError(safeErrorMessage(error));
@@ -1120,6 +1691,9 @@ async function executeGateway(argv: readonly string[], io: LabCliIo): Promise<vo
     bound = await gateway.listen(port, host);
   } catch (error) {
     if (error instanceof Error && /non-loopback bind without client Bearer/.test(error.message)) {
+      throw new CliUsageError(error.message);
+    }
+    if (error instanceof Error && /Gateway state file/.test(error.message)) {
       throw new CliUsageError(error.message);
     }
     throw error;
@@ -1140,8 +1714,16 @@ async function executeGateway(argv: readonly string[], io: LabCliIo): Promise<vo
       maxInFlight: maxInFlight ?? 4,
       maxResponseBytes: maxResponseBytes ?? 8_388_608,
       maxAuditBytes: audit === undefined ? "disabled" : maxAuditBytes ?? 67_108_864,
+      auditRotate: audit === undefined ? "disabled" : auditRotate ?? "fail-closed",
+      budgetWindowMs: budgetWindowMs ?? "disabled",
+      maxTokensPerWindow: maxTokensPerWindow ?? "unlimited",
+      maxRequestsPerWindow: maxRequestsPerWindow ?? "unlimited",
     },
     audit: audit ?? "disabled",
+    stateFile: stateFile ?? "disabled",
+    meteringFailureMode,
+    // Restored counters, so an operator can see a restart continued a budget.
+    counters: { totalTokens: gateway.stats().totalTokens, forwarded: gateway.stats().forwarded },
   });
 }
 

@@ -4,6 +4,44 @@ import type { ParetoAnalysis } from "./pareto.js";
 export const LAB_SCHEMA_VERSION = 1 as const;
 export const PPM = 1_000_000;
 
+/**
+ * Every experiment identity the lab may write evidence under. The list is the
+ * authority for `GenesisConfig.experimentId`, for the per-command allowlist of
+ * the CLI and for the evidence directory `<dataRoot>/<experimentId>/`.
+ *
+ * - `genesis-1`: the deterministic scientific track (logical arms, cognitive
+ *   cohorts, populations, baselines). Only this identity is science.
+ * - `genesis-live`: the open-ended Genesis-Live universe (`mode: "live"`,
+ *   engine `genesis-live-v1.0.0`). Never an arm, never a baseline.
+ * - `genesis-live-canary`: the engineering First Light canary — the genesis-1
+ *   cohort path (`--cohort B|C`) run under its own identity so that its
+ *   evidence can never be aggregated with the scientific track.
+ */
+export const LAB_EXPERIMENT_IDS = Object.freeze([
+  "genesis-1",
+  "genesis-live",
+  "genesis-live-canary",
+] as const);
+export type LabExperimentId = (typeof LAB_EXPERIMENT_IDS)[number];
+/** The only experiment identity whose evidence is scientific. */
+export const LAB_SCIENCE_EXPERIMENT_ID: LabExperimentId = "genesis-1";
+export const LAB_LIVE_EXPERIMENT_ID: LabExperimentId = "genesis-live";
+export const LAB_LIVE_CANARY_EXPERIMENT_ID: LabExperimentId = "genesis-live-canary";
+
+export function isLabExperimentId(value: unknown): value is LabExperimentId {
+  return typeof value === "string" && (LAB_EXPERIMENT_IDS as readonly string[]).includes(value);
+}
+
+/**
+ * `logical` runs regenerate their own decision stream from the seed.
+ * `cognitive` runs cannot: a model answered, so replay reads the recorded
+ * answers back instead of re-deriving them.
+ * `live` runs are Genesis-Live epochs: every non-seed input (model answers,
+ * external tasks, verdicts, operator physics) enters the chain as a recorded
+ * input. Only the `genesis-live` experiment may use this mode.
+ */
+export type LabRunMode = "logical" | "cognitive" | "live";
+
 export type PrimitiveActionType =
   | "observe"
   | "reason"
@@ -50,6 +88,15 @@ export type TaskFamily =
   | "concurrency"
   | "state_recovery";
 
+/**
+ * Live-only task family for tasks that enter the world from a recorded
+ * external source. It is deliberately NOT a `TaskFamily`: the frozen list of
+ * eight families in `config.ts`/`metrics.ts` is part of the scientific
+ * measurement (specialization is computed over exactly those eight), and the
+ * literal must never appear in a non-live world state.
+ */
+export type LiveTaskFamily = TaskFamily | "external";
+
 export type TaskStatus = "available" | "claimed" | "submitted" | "completed" | "expired";
 
 /** The oracle and unmasked values stay on the environment side of the boundary. */
@@ -88,9 +135,122 @@ export type PressureSpec =
   | { tick: number; type: "retire_agent_fraction"; fractionPpm: number }
   | { tick: number; type: "task_load_multiplier"; multiplierPpm: number };
 
+export type LiveThinkTier = "fast" | "standard" | "deliberate";
+export const LIVE_THINK_TIERS = Object.freeze(["fast", "standard", "deliberate"] as const);
+
+/** World price of one thinking tier: `llmTokens` charged per metered token, in ppm. */
+export interface LiveTierPhysics {
+  pricePpm: number;
+}
+
+export interface LiveExhaustionConfig {
+  /** An agent below this `llmTokens` balance can no longer think. */
+  minThinkTokens: number;
+  /** Consecutive ticks of starvation (without a claimed task) before retirement. */
+  graceTicks: number;
+}
+
+/** Archive windows, in ticks, after which settled records leave the live state. */
+export interface LiveArchiveConfig {
+  taskTicks: number;
+  messageTicks: number;
+  submissionTicks: number;
+}
+
+/**
+ * How the inherited genesis state was derived from the parent's final state.
+ *
+ * `none` is the identity rule: the child inherits exactly what the parent
+ * ended with. `windows` is the bounded-world rule (phase L3c): the archive
+ * windows applied once more at the parent's final tick, so the derivation is
+ * self-describing — the windows that produced the genesis travel inside the
+ * rule instead of being read back out of the parent's config. Because the rule
+ * is part of `genesisFrom` it is part of `configHash`, so a child can never
+ * silently inherit a differently-derived world.
+ */
+export type LiveCompaction =
+  | { kind: "none" }
+  | { kind: "windows"; archive: LiveArchiveConfig };
+
+/**
+ * Genesis of an inherited epoch: the parent epoch's final state, pinned by
+ * hash so the child's `configHash` — and therefore its `runId` — is a pure
+ * function of what the parent left on disk.
+ *
+ * `runtime` continues the parent's deterministic runtime (calibration task
+ * stream, policy, and — from phase L3b — the recorded-input cursors) instead
+ * of restarting it, so an open-ended universe has one continuous realization
+ * rather than one per epoch. It is pinned twice: by `runtimeHash` here and by
+ * the parent's own final checkpoint.
+ */
+export interface LiveGenesisFrom {
+  runId: string;
+  /** Engine that produced the parent epoch; a change requires `--accept-parent-engine`. */
+  engineVersion: string;
+  tick: number;
+  seq: number;
+  eventHash: string;
+  stateHash: string;
+  runtimeHash: string;
+  genesisStateHash: string;
+  runtime: CheckpointRuntimeState;
+  compaction: LiveCompaction;
+}
+
+/**
+ * `run.started{inherited}` payload of an epoch that continues another one.
+ * Every field is a hash or an absolute tick the verifier already holds in
+ * `config.live.genesisFrom`, so the event carries no unverifiable claim.
+ */
+export interface LiveInheritedGenesis {
+  parentRunId: string;
+  parentEventHash: string;
+  parentStateHash: string;
+  genesisStateHash: string;
+  startTick: number;
+}
+
+/**
+ * One entry of `<universe>/chain/<epoch>.json` — the epoch index of a live
+ * universe. It is an index, not a source of truth: every field is derivable
+ * by replaying the epochs themselves.
+ */
+export interface LiveChainLink {
+  schemaVersion: typeof LAB_SCHEMA_VERSION;
+  epoch: number;
+  universeId: string;
+  runId: string;
+  parentRunId?: string;
+  startTick: number;
+  ticks: number;
+  eventHash: string;
+  stateHash: string;
+  commitment: string;
+  parentCommitment?: string;
+  engineVersion: string;
+  cognitionId: string;
+}
+
+/**
+ * Genesis-Live physics. Present exactly when `experimentId` is `genesis-live`;
+ * it is part of the config and therefore of `configHash` and `runId`.
+ * Model names are never here: the model layer is the cognition port's
+ * identity (`cognitionId`), and the control plane only sets prices.
+ */
+export interface LiveConfig {
+  /** Ticks per epoch; `ticks` of epoch k equals `genesisFrom.tick + epochTicks`. */
+  epochTicks: number;
+  tiers: Record<LiveThinkTier, LiveTierPhysics>;
+  exhaustion: LiveExhaustionConfig;
+  archive: LiveArchiveConfig;
+  /** Fsync the event log at every `tick.completed` (only tick boundaries are durable). */
+  fsyncEveryTick: boolean;
+  genesisFrom?: LiveGenesisFrom;
+}
+
 export interface GenesisConfig {
   schemaVersion: typeof LAB_SCHEMA_VERSION;
-  experimentId: "genesis-1";
+  experimentId: LabExperimentId;
   seed: string;
   ticks: number;
   agents: number;
@@ -104,18 +264,16 @@ export interface GenesisConfig {
   randomization?: "paired-v2";
   taskStream: TaskStreamConfig;
   pressures: PressureSpec[];
+  /** Genesis-Live physics; validated and permitted only for `genesis-live`. */
+  live?: LiveConfig;
 }
 
 export interface RunManifest {
   schemaVersion: typeof LAB_SCHEMA_VERSION;
   experimentId: string;
   engineVersion: string;
-  /**
-   * `logical` runs regenerate their own decision stream from the seed.
-   * `cognitive` runs cannot: a model answered, so replay reads the recorded
-   * answers back instead of re-deriving them.
-   */
-  mode: "logical" | "cognitive";
+  /** See {@link LabRunMode}. */
+  mode: LabRunMode;
   policyId: string;
   taskGeneratorId: string;
   /**
@@ -124,6 +282,14 @@ export interface RunManifest {
    * runId so runs of different models can never share evidence.
    */
   cognitionId?: string;
+  /**
+   * Identity of the port that graded recorded (external) work — the grader
+   * model or the verdict inbox. Present exactly in `live` mode and hashed into
+   * the runId, for the same reason `cognitionId` is: a verdict is a recorded
+   * input, and evidence graded by one evaluator must never stand in for
+   * evidence graded by another.
+   */
+  evaluatorId?: string;
   runId: string;
   universeId: string;
   seed: string;
@@ -163,7 +329,13 @@ export interface LabLinkState {
 
 export interface LabTaskState {
   id: string;
-  family: TaskFamily;
+  /**
+   * One of the frozen eight families, or the live-only `external` literal for
+   * a task that entered the world as a recorded input (phase L3b). The literal
+   * is refused outside `mode: "live"` by the reducer, so a scientific state can
+   * never carry it.
+   */
+  family: LiveTaskFamily;
   input: JsonValue;
   createdTick: number;
   deadlineTick: number;
@@ -279,11 +451,30 @@ export interface WorldState {
   resourceSpent: ResourceVector;
   metrics: MetricsSnapshot[];
   completed: boolean;
+  /**
+   * stateHash discipline (Genesis-Live): `stateHash = hashValue(state)` and
+   * checkpoints are verified against it, so any field present in a non-live
+   * state would silently change every scientific hash without an engine bump.
+   * The two fields below are therefore optional and are set ONLY by the live
+   * genesis of a `mode: "live"` manifest; `initialWorldState` of a logical or
+   * cognitive manifest never emits them, and the CI guard proves it.
+   */
+  mode?: "live";
+  counters?: LiveWorldCounters;
+}
+
+/** Bounded-world counters kept only in live states (see `WorldState.mode`). */
+export interface LiveWorldCounters {
+  tasksCreated: number;
+  tasksCompleted: number;
+  submissions: number;
+  acceptedTasks: number;
+  externalTasks: number;
 }
 
 export interface TaskObservation {
   id: string;
-  family: TaskFamily;
+  family: LiveTaskFamily;
   input: JsonValue;
   createdTick: number;
   deadlineTick: number;
@@ -416,6 +607,10 @@ export type LabEventType =
   | "capability.used"
   | "agent.learning.updated"
   | "cognition.recorded"
+  | "verdict.recorded"
+  | "task.archived"
+  | "submission.archived"
+  | "message.archived"
   | "pressure.applied"
   | "violation.recorded"
   | "metrics.recorded"
@@ -479,6 +674,24 @@ export interface CheckpointRuntimeState {
   taskStream: TaskStreamCheckpoint;
   /** Null means the selected custom policy did not expose resumable state. */
   policy: NeutralPolicyCheckpoint | null;
+  /**
+   * Genesis-Live only (phase L3b): how long each agent has been unable to
+   * think. Absent from every logical and cognitive runtime, so their
+   * checkpoints and `runtimeHash` are byte-identical to what they always were.
+   *
+   * It lives in the runtime rather than in `WorldState` for the same reason the
+   * task stream does: it is deterministic bookkeeping the world and the
+   * protocol verifier each rebuild from the same rule, not a fact the events
+   * assert. Carrying it across an epoch boundary (`genesisFrom.runtime`) is
+   * what makes the grace period continuous over a universe's whole life
+   * instead of restarting every epoch.
+   */
+  exhaustion?: LiveExhaustionCheckpoint;
+}
+
+/** Consecutive starving ticks per agent, in agent-id order. */
+export interface LiveExhaustionCheckpoint {
+  starving: Array<{ agentId: string; ticks: number }>;
 }
 
 export interface Checkpoint {
