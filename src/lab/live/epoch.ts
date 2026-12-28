@@ -519,6 +519,7 @@ async function runSupervised(
         ...genesisOptions,
         signal,
         cognition: supervisor.instrument(options.cognition),
+        beforeTick: (_tick, tickSignal) => supervisor.pace(tickSignal),
       });
     } catch (error) {
       // A pause the supervisor itself caused is resumable; a pause the caller

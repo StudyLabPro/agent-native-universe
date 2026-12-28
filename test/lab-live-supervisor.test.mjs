@@ -199,7 +199,7 @@ test("pacing spaces ticks in real time and leaves the evidence untouched", async
   assert.equal(clean.link.commitment, paced.link.commitment);
 });
 
-test("a stop during a pacing wait ends the wait, finishes the tick and resumes cleanly", async (t) => {
+test("a stop during a pacing wait ends the wait, starts no tick and resumes cleanly", async (t) => {
   const config = supervisedConfig();
   const root = await tempDir(t, "anu-live-paced-stop-");
   const plan = await planLiveEpoch({ dataRoot: root, config, cognition: scriptedLiveCognition() });
@@ -231,15 +231,48 @@ test("a stop during a pacing wait ends the wait, finishes the tick and resumes c
   assert.equal(waits, 5, "the aborted wait was the last one");
   assert.equal(abortedWait, true, "the wait sees the stop on its own signal");
   const stopped = await readFile(store.eventsPath, "utf8");
-  // Tick 6 had already consulted when the stop arrived: it finished, then the
-  // universe paused at its boundary instead of starting tick 7.
-  assert.equal(countType(stopped, "tick.completed"), 6);
+  // The wait sits at the boundary before tick 6: the stop arrived there, so
+  // the universe paused after tick 5 without starting tick 6 at all.
+  assert.equal(countType(stopped, "tick.completed"), 5);
 
   const resumed = await runLiveEpoch({ dataRoot: root, config, cognition: scriptedLiveCognition() });
   const cleanRoot = await tempDir(t, "anu-live-paced-stop-clean-");
   const clean = await runLiveEpoch({ dataRoot: cleanRoot, config, cognition: scriptedLiveCognition() });
   assert.equal(resumed.summary.finalEventHash, clean.summary.finalEventHash, "a stopped pacing wait leaves no trace");
   assert.equal(resumed.link.commitment, clean.link.commitment);
+});
+
+test("a population that has died out is still paced, though nobody is consulted any more", async (t) => {
+  // Every agent starts below the thinking floor with one tick of grace, so the
+  // whole population retires at once and later ticks consult nobody. Before
+  // pacing moved to the tick boundary, exactly such a universe raced through
+  // epochs at replay speed.
+  const base = supervisedConfig();
+  const config = {
+    ...base,
+    live: { ...base.live, exhaustion: { minThinkTokens: Number.MAX_SAFE_INTEGER, graceTicks: 1 } },
+  };
+  const root = await tempDir(t, "anu-live-paced-extinct-");
+  const clock = pacedClock();
+  const inner = scriptedLiveCognition();
+  let consulted = 0;
+  const result = await runLiveEpoch({
+    dataRoot: root,
+    config,
+    cognition: {
+      id: inner.id,
+      cohort: inner.cohort,
+      propose: (requests, signal) => {
+        consulted += 1;
+        return inner.propose(requests, signal);
+      },
+    },
+    supervisor: { outageTicks: 0, minTickMs: 900_000, ...clock.observations },
+  });
+  const events = await readFile(openLiveEpochEvidence(root, "U0001", result.runId).eventsPath, "utf8");
+  assert.ok(countType(events, "agent.retired") > 0, "the population died out");
+  assert.ok(consulted < result.ticks, "later ticks consulted nobody");
+  assert.equal(clock.waits.length, result.ticks - 1, "every tick boundary was paced all the same");
 });
 
 test("the disk guard refuses to start a universe on a full volume, and writes nothing while it waits", async (t) => {

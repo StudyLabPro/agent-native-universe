@@ -305,7 +305,6 @@ export class LiveSupervisor {
       async propose(requests: readonly CognitionRequest[], signal?: AbortSignal): Promise<CognitionRecord[]> {
         const records = await port.propose(requests, signal);
         await supervisor.#observeTick(requests, records);
-        await supervisor.#pace(signal);
         return records;
       },
     };
@@ -314,14 +313,15 @@ export class LiveSupervisor {
   /**
    * Pacing: at most one tick per `minTickMs` of real time.
    *
-   * The wait sits after the tick's consultations have resolved and before
-   * their records return to the world, so like the guards it decides only
-   * *when* the world advances: the records, and so the evidence, are exactly
-   * what an unpaced tick would have produced. An abort (a stop, or a guard
-   * that tripped in this tick) ends the wait at once, and the tick finishes
-   * with the records it already has.
+   * Awaited by the world at every tick boundary, before the next tick starts
+   * (`beforeTick`), whether or not anyone will be consulted in it: a tick
+   * that consults nobody, such as one in a population that has died out, is
+   * paced like any other. Like the guards it decides only *when* the world
+   * advances, so the evidence is exactly that of an unpaced run. An abort (a
+   * stop, or a guard that tripped in the last tick) ends the wait at once and
+   * the universe pauses at this boundary without starting a tick.
    */
-  async #pace(signal?: AbortSignal): Promise<void> {
+  async pace(signal?: AbortSignal): Promise<void> {
     if (this.#minTickMs <= 0) return;
     const last = this.#lastTickAt;
     if (last !== undefined && this.#tripped === undefined && signal?.aborted !== true) {

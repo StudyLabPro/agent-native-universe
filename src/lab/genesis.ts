@@ -56,6 +56,8 @@ export interface GenesisRunOptions {
    * process exactly at a boundary.
    */
   onCheckpoint?: (checkpoint: Checkpoint) => void | Promise<void>;
+  /** Real-time pacing at every tick boundary (live supervisor only); see LogicalUniverseOptions. */
+  beforeTick?: (tick: number, signal?: AbortSignal) => void | Promise<void>;
   /**
    * Run this as a Genesis-Live epoch. Supplied only by the live engine
    * (`src/lab/live/epoch.ts`), never by a scientific caller: without it a
@@ -189,6 +191,7 @@ export async function runGenesis(options: GenesisRunOptions): Promise<RunSummary
       ...(policy === undefined ? {} : { policy }),
       ...(cognition === undefined ? {} : { cognition }),
       onMetrics: (metrics) => evidence.appendMetrics(metrics),
+      ...(options.beforeTick === undefined ? {} : { beforeTick: options.beforeTick }),
       onCheckpoint: async (checkpoint) => {
         await evidence.writeCheckpoint(checkpoint);
         await options.onCheckpoint?.(checkpoint);

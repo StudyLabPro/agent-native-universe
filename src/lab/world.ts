@@ -84,6 +84,14 @@ export interface LogicalUniverseOptions {
   cognition?: CognitionPort;
   onMetrics?: (snapshot: MetricsSnapshot) => void | Promise<void>;
   onCheckpoint?: (checkpoint: Checkpoint) => void | Promise<void>;
+  /**
+   * Awaited at every tick boundary before the next tick starts: real-time
+   * pacing, set only by the live supervisor. It decides when the world
+   * advances and never what it records, and it runs whether or not anyone is
+   * consulted, so even a population that has died out cannot race its clock.
+   * An abort seen when it returns pauses the universe at this boundary.
+   */
+  beforeTick?: (tick: number, signal?: AbortSignal) => void | Promise<void>;
   /** A replay-verified durable boundary from this exact recorder and manifest. */
   resumeFrom?: Checkpoint;
   /**
@@ -127,6 +135,7 @@ export class LogicalUniverse {
   readonly #cognition: CognitionPort | undefined;
   readonly #onMetrics: LogicalUniverseOptions["onMetrics"];
   readonly #onCheckpoint: LogicalUniverseOptions["onCheckpoint"];
+  readonly #beforeTick: LogicalUniverseOptions["beforeTick"];
   readonly #fsyncEveryTick: boolean;
   readonly #physics = new ResourcePhysics();
   readonly #evaluator = new IndependentEvaluator();
@@ -211,6 +220,7 @@ export class LogicalUniverse {
     this.#cognition = options.cognition;
     this.#onMetrics = options.onMetrics;
     this.#onCheckpoint = options.onCheckpoint;
+    this.#beforeTick = options.beforeTick;
     this.#fsyncEveryTick = options.fsyncEveryTick === true;
     this.#live = liveMode;
     if (!liveMode && options.recordedInputs !== undefined) {
@@ -290,6 +300,10 @@ export class LogicalUniverse {
     await this.#ensureInitialized();
     if (signal?.aborted) return this.#pauseAtBoundary();
     while (this.#nextTick <= this.config.ticks) {
+      if (this.#beforeTick !== undefined) {
+        await this.#beforeTick(this.#nextTick, signal);
+        if (signal?.aborted) return this.#pauseAtBoundary();
+      }
       // The signal reaches the cognition port: an abort withdraws in-flight
       // consultations, the tick finishes with what was recorded, and the
       // universe pauses at the boundary below instead of mid-tick.
