@@ -3,7 +3,11 @@ import { executeCapabilityPlan, validateCapabilityPublication } from "./capabili
 import { hashValue } from "./canonical.js";
 import {
   LIVE_COGNITION_OVERDRAFT_REASON,
+  LIVE_CORROBORATION_REASON,
+  assertCorroboratedTask,
   assertExternalTask,
+  hasIndependentCorroboration,
+  isCorroboratedTask,
   isExternalTask,
   learningFamilyOf,
   removeArchivedMessage,
@@ -93,6 +97,12 @@ export function initialWorldState(manifest: RunManifest, genesisState?: WorldSta
     started: false,
     agents: {},
     links: {},
+    ...(manifest.mode === "live"
+      ? {
+        referrals: {} as Record<string, { referrer: string; referee: string }>,
+        corroborationOwed: {} as Record<string, { submitter: string; settledBy?: string }>,
+      }
+      : {}),
     tasks: {},
     submissions: {},
     submissionOrder: [],
@@ -274,16 +284,24 @@ export function prepareWorldEventTransition(
       assertSystemEvent(event, "task.created");
       const task = parseTask(optionalRecord(data.task) ?? data);
       if (state.tasks[task.id]) throw new Error(`Task ${task.id} already exists`);
-      // A recorded external task is the one family the seed cannot produce, so
-      // it is admitted only under `mode: "live"`, only when the event declares
-      // itself a recorded input, and only in the exact shape a recorded input
-      // may take — including an id that commits to its own content.
-      const external = data.source !== undefined;
-      if (external) {
+      // A recorded task is one a seed can never produce, so it is admitted only
+      // under `mode: "live"`, only when the event declares itself a recorded
+      // input, and only in the exact shape a recorded input may take — an id
+      // that commits to its own content. There are two such families: external
+      // work (graded by a recorded verdict) and corroborated work (graded by a
+      // peer's independent verification).
+      const recorded = data.source !== undefined;
+      if (recorded) {
         if (state.mode !== "live") throw new Error("A recorded task source is a live-only rule");
-        if (data.source !== "external") throw new Error(`Unknown task.created source ${String(data.source)}`);
-        if (!isExternalTask(task)) throw new Error("A recorded external task must carry family external");
-        assertExternalTask(task, event.tick);
+        if (data.source === "external") {
+          if (!isExternalTask(task)) throw new Error("A recorded external task must carry family external");
+          assertExternalTask(task, event.tick);
+        } else if (data.source === "corroborated") {
+          if (!isCorroboratedTask(task)) throw new Error("A recorded corroborated task must carry family corroborated");
+          assertCorroboratedTask(task, event.tick);
+        } else {
+          throw new Error(`Unknown task.created source ${String(data.source)}`);
+        }
       } else if (!TASK_FAMILIES.has(task.family as TaskFamily)) {
         throw new Error(`Unknown task family ${task.family}`);
       }
@@ -412,6 +430,10 @@ export function prepareWorldEventTransition(
       const successes = accepted && learningFamily !== undefined
         ? incrementCounter(agent.learning.successes[learningFamily], `learning.successes.${learningFamily}`)
         : undefined;
+      // Corroborated work is completed provisionally: its reward is withheld
+      // into the live-only ledger and paid only once a peer verifies it. The
+      // world emits no reward transfer for it here; it settles later.
+      const withholdCorroboration = accepted && isCorroboratedTask(task) && state.corroborationOwed !== undefined;
       mutation = () => {
         submission.accepted = accepted;
         submission.qualityPpm = qualityPpm;
@@ -419,6 +441,9 @@ export function prepareWorldEventTransition(
         task.status = "completed";
         task.completedTick = completedTick;
         task.evaluationEventId = event.eventId;
+        if (withholdCorroboration && state.corroborationOwed !== undefined) {
+          state.corroborationOwed[task.id] = { submitter: submission.agentId };
+        }
         if (learningFamily !== undefined) {
           agent.taskCounts[learningFamily] = taskCount!;
           agent.learning.attempts[learningFamily] = attempts!;
@@ -460,6 +485,38 @@ export function prepareWorldEventTransition(
       }
       mutation = () => {
         state.verifications[verification.id] = verification;
+      };
+      break;
+    }
+    case "corroboration.settled": {
+      assertPhase(event, "evaluation");
+      if (state.mode !== "live") throw new Error("Corroboration settlement is a live-only rule");
+      const submission = requireSubmission(state, requiredString(data.submissionId, "submissionId"));
+      const task = requireTask(state, requiredString(data.taskId, "taskId"));
+      if (task.id !== submission.taskId) {
+        throw new Error(`Corroboration task ${task.id} does not match submission ${submission.id}`);
+      }
+      if (!isCorroboratedTask(task)) throw new Error("Only corroborated tasks can be settled by corroboration");
+      if (task.status !== "completed" || task.evaluationEventId === undefined) {
+        throw new Error("Only a completed, evaluated corroborated task can be settled");
+      }
+      if (!submission.accepted) throw new Error("Corroboration settles an accepted submission");
+      if (event.actorId !== submission.agentId) throw new Error("corroboration.settled actorId must be the submitter");
+      if (event.targetId !== undefined) throw new Error("corroboration.settled cannot target another participant");
+      if (event.causationId !== task.evaluationEventId) {
+        throw new Error("corroboration.settled must be caused by its task.evaluated event");
+      }
+      const owed = state.corroborationOwed?.[task.id];
+      if (owed === undefined) throw new Error("Corroboration settlement needs an owed reward for the task");
+      if (owed.settledBy !== undefined) throw new Error(`Corroboration for ${task.id} is already settled`);
+      if (owed.submitter !== submission.agentId) throw new Error("The owed corroboration names a different submitter");
+      if (!hasIndependentCorroboration(state, submission.id, submission.agentId)) {
+        throw new Error("Corroboration settlement requires an independent verdict-true verification");
+      }
+      mutation = () => {
+        if (state.corroborationOwed !== undefined) {
+          state.corroborationOwed[task.id] = { submitter: owed.submitter, settledBy: event.eventId };
+        }
       };
       break;
     }
@@ -607,19 +664,66 @@ export function prepareWorldEventTransition(
       const reason = optionalString(data.reason);
       if (fromId === "@treasury") {
         assertPhase(event, "evaluation");
-        if (reason !== "accepted-task") throw new Error("Treasury transfers require reason accepted-task");
         const task = requireTask(state, requiredString(data.taskId, "taskId"));
         if (task.status !== "completed" || task.evaluationEventId === undefined) {
           throw new Error("Task rewards require a completed evaluation");
         }
-        if (event.causationId !== task.evaluationEventId) {
-          throw new Error("Task reward must be caused by its task.evaluated event");
-        }
         const submission = Object.values(state.submissions).find((candidate) => candidate.taskId === task.id);
-        if (!submission?.accepted || submission.agentId !== toId) {
-          throw new Error("Task reward recipient must own an accepted submission");
+        if (!submission?.accepted) {
+          throw new Error("Treasury transfer requires an accepted submission");
         }
-        if (!requireAgent(state, toId).active) throw new Error("Task reward recipient must be active");
+        // A corroboration payout is caused by the task's settlement anchor, not
+        // its evaluation: a corroborated task's reward is withheld until a peer
+        // has verified it. Every other reward is caused by the evaluation
+        // directly, and a corroborated task must never pay through that path.
+        const owed = state.corroborationOwed?.[task.id];
+        const corroboratedPayout = owed?.settledBy !== undefined && event.causationId === owed.settledBy;
+        if (corroboratedPayout) {
+          if (!isCorroboratedTask(task)) throw new Error("A corroboration payout names a non-corroborated task");
+        } else {
+          if (event.causationId !== task.evaluationEventId) {
+            throw new Error("Task reward must be caused by its task.evaluated event");
+          }
+          if (isCorroboratedTask(task)) {
+            throw new Error("A corroborated reward is withheld until it is corroborated");
+          }
+        }
+        if (reason === "accepted-task") {
+          if (corroboratedPayout) throw new Error("Corroborated work is paid with reason corroboration");
+          if (submission.agentId !== toId) {
+            throw new Error("Task reward recipient must own an accepted submission");
+          }
+        } else if (reason === LIVE_CORROBORATION_REASON) {
+          // Live-only: the withheld reward, released only at a settlement whose
+          // anchor caused this transfer (checked above). It pays the submitter.
+          if (!corroboratedPayout) throw new Error("A corroboration reward requires a settled corroborated task");
+          if (submission.agentId !== toId) throw new Error("A corroboration reward must pay the submitter");
+        } else if (reason === "link-dividend") {
+          // Live-only collaboration dividend: paid to an agent linked to the
+          // completer (the accepted submission's owner), never the completer
+          // itself. The verifier regenerates the exact amount and sequence.
+          const completerId = submission.agentId;
+          if (toId === completerId) throw new Error("A link-dividend cannot pay the completer");
+          const linked = Object.values(state.links).some((link) => (
+            (link.left === completerId && link.right === toId)
+            || (link.right === completerId && link.left === toId)
+          ));
+          if (!linked) throw new Error("A link-dividend recipient must be linked to the completer");
+        } else if (reason === "referral-bonus") {
+          // Live-only referral: paid to the agent who routed this task to the
+          // specialist that completed it. The referral was recorded at
+          // delivery; the completer must be the specialist it named.
+          const referral = state.referrals?.[task.id];
+          if (referral === undefined) throw new Error("A referral-bonus needs a recorded referral for the task");
+          if (referral.referee !== submission.agentId) {
+            throw new Error("A referral-bonus is only paid when the referred specialist completes the task");
+          }
+          if (toId !== referral.referrer) throw new Error("A referral-bonus must pay the recorded referrer");
+          if (toId === submission.agentId) throw new Error("A referral-bonus cannot pay the completer");
+        } else {
+          throw new Error("Treasury transfers require reason accepted-task, corroboration, link-dividend or referral-bonus");
+        }
+        if (!requireAgent(state, toId).active) throw new Error("Treasury transfer recipient must be active");
       } else {
         assertPhase(event, "resolution");
         if (reason !== undefined || data.taskId !== undefined) {
@@ -732,11 +836,30 @@ export function prepareWorldEventTransition(
       if (!sender.active || !recipient.active) throw new Error("Message delivery requires active participants");
       if (recipient.inbox.includes(message.id)) throw new Error(`Inbox already contains message ${message.id}`);
       const inbox = [...recipient.inbox, message.id];
+      // Live-only referral: a message may recommend an available task to a
+      // specialist. If the recipient actually specialises in that task's
+      // family and no one has referred it yet, record who routed it to whom;
+      // the bonus is paid later, only if this same specialist completes it.
+      const referTask = typeof message.payload.referTask === "string" ? message.payload.referTask : undefined;
+      const referredTask = referTask !== undefined ? state.tasks[referTask] : undefined;
+      // Record who routed which available task to whom. The bonus is
+      // completion-gated (paid only if this same recipient completes it), so
+      // that gate alone keeps referrals honest — no need to also require the
+      // recipient be a proven specialist, which no one is early in a universe.
+      const recordReferral = (
+        state.referrals !== undefined
+        && referredTask !== undefined
+        && referredTask.status === "available"
+        && state.referrals[referredTask.id] === undefined
+      );
       mutation = () => {
         message.deliveredTick = event.tick;
         message.deliveredSeq = event.seq;
         message.deliveredEventId = event.eventId;
         recipient.inbox = inbox;
+        if (recordReferral && state.referrals !== undefined) {
+          state.referrals[referredTask.id] = { referrer: message.senderId, referee: message.recipientId };
+        }
       };
       break;
     }

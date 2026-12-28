@@ -36,6 +36,8 @@ interface ObservationFrameAgent {
   readonly resources: DeepReadonly<Observation["resources"]>;
   readonly inbox: readonly ObservationFrameInboxEntry[];
   readonly verifiedSubmissionIds: readonly string[];
+  /** Task families this agent most reliably succeeds at, strongest first. */
+  readonly specialties: readonly string[];
 }
 
 /**
@@ -124,6 +126,7 @@ export function createObservationFrame(
         snapshotInboxEntry(state, agent.id, messageId)
       )),
       verifiedSubmissionIds,
+      specialties: agentSpecialties(agent),
     };
   }
 
@@ -140,6 +143,24 @@ export function createObservationFrame(
 }
 
 /** Materialize one agent-specific view from a shared tick frame. */
+
+/**
+ * The task families an agent has most often *succeeded* at, strongest first.
+ * This is public behavioural history — the same class of information as the
+ * submissions already in the observation — not oracle truth, so it is safe to
+ * show peers. It is what lets an agent recognise a specialist and route work
+ * to them instead of guessing from a bare id (design: collaboration needs
+ * visible specialisation).
+ */
+function agentSpecialties(agent: { learning?: { successes?: Partial<Record<string, number>> } }, limit = 3): string[] {
+  const successes = agent.learning?.successes ?? {};
+  return Object.entries(successes)
+    .filter(([, count]) => typeof count === "number" && count > 0)
+    .sort((a, b) => (b[1] as number) - (a[1] as number) || (a[0] < b[0] ? -1 : 1))
+    .slice(0, limit)
+    .map(([family]) => family);
+}
+
 export function observeWorldFromFrame(frame: ObservationFrame, agentId: string): Observation {
   const agent = frame.agentsById[agentId];
   if (!agent) throw new Error(`Unknown agent ${agentId}`);
@@ -168,6 +189,12 @@ export function observeWorldFromFrame(frame: ObservationFrame, agentId: string):
     submissions,
     inbox,
     visibleAgents: frame.activeAgentIds.filter((candidateId) => candidateId !== agentId),
+    peerSpecialties: Object.fromEntries(
+      frame.activeAgentIds
+        .filter((candidateId) => candidateId !== agentId)
+        .map((candidateId): [string, string[]] => [candidateId, [...frame.agentsById[candidateId]!.specialties]])
+        .filter(([, strong]) => strong.length > 0),
+    ),
     neighbors: [...(frame.neighborsByAgent[agentId] ?? [])],
     capabilities: frame.capabilities.map((capability) => ({
       id: capability.id,

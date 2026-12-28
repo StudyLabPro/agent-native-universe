@@ -116,6 +116,7 @@ export function epochBoundaryExpiries(
     .filter((task) => (
       (task.status === "available" || task.status === "claimed")
       && (task.family as LiveTaskFamily) !== "external"
+      && (task.family as LiveTaskFamily) !== "corroborated"
     ))
     .map((task) => task.id)
     .sort(compareCodeUnits);
@@ -257,6 +258,12 @@ export function planLiveArchive(
 
 export function removeArchivedTask(state: WorldState, taskId: string): void {
   delete state.tasks[taskId];
+  // A referral is a statement about one task; it leaves with the task so the
+  // referral map stays bounded in a universe that never ends.
+  if (state.referrals !== undefined) delete state.referrals[taskId];
+  // Same for a corroboration ledger entry: settled or not, it is about this one
+  // task and leaves with it, so the ledger stays bounded.
+  if (state.corroborationOwed !== undefined) delete state.corroborationOwed[taskId];
 }
 
 export function removeArchivedSubmission(state: WorldState, submissionId: string): void {
@@ -343,7 +350,8 @@ export function isExternalTask(task: Pick<LabTaskState, "family">): boolean {
  * place that decision.
  */
 export function learningFamilyOf(family: LiveTaskFamily): TaskFamily | undefined {
-  return family === LIVE_EXTERNAL_FAMILY ? undefined : family;
+  if (family === LIVE_EXTERNAL_FAMILY || family === LIVE_CORROBORATED_FAMILY) return undefined;
+  return family;
 }
 
 /**
@@ -414,6 +422,137 @@ export function assertExternalTask(task: LabTaskState, tick: number): void {
   if (task.id !== expectedId) throw new Error("External task id is not the commitment to its own content");
 }
 
+/* ------------------------------------------------------------------------ */
+/* Phase L3d: corroborated work — the task that pays only when a peer agrees  */
+/*                                                                            */
+/* A corroborated task carries a small, self-checkable computation (the same  */
+/* arithmetic shape a calibration task uses) but is graded by neither an       */
+/* oracle nor a recorded verdict. It is provisionally completed at submit, its */
+/* reward WITHHELD, and paid only once a *different* agent independently        */
+/* verifies the answer with the world's own `verify` action — which compares   */
+/* the peer's independently computed result against the submission byte for     */
+/* byte. A closed-form answer is exactly what lets two agents agree; that is    */
+/* why the payload is a computation and not free text. What makes such a task   */
+/* impossible to profit from alone: a lone agent can submit but never collect.  */
+/* The payout then combines all three collaboration mechanisms — the completer  */
+/* is paid, peers linked to them earn the link dividend (the verifier's own     */
+/* incentive to stay linked and verify), and a referrer earns the referral      */
+/* bonus.                                                                       */
+/* ------------------------------------------------------------------------ */
+
+/** The live-only task family of peer-verified collaborative work. */
+export const LIVE_CORROBORATED_FAMILY = "corroborated" as const;
+/** The reason string of the withheld reward once a peer has corroborated it. */
+export const LIVE_CORROBORATION_REASON = "corroboration";
+/** The operations a corroborated computation may use — a closed, self-checkable set. */
+export const LIVE_CORROBORATED_OPERATIONS = Object.freeze(["add", "subtract", "multiply"] as const);
+/** Bound on each operand, so one record can neither unbound the world nor overflow a safe product. */
+export const LIVE_CORROBORATED_OPERAND_MAX = 100_000;
+
+export type LiveCorroboratedOperation = (typeof LIVE_CORROBORATED_OPERATIONS)[number];
+
+/** The body of a corroborated task: a closed-form integer computation. */
+export interface LiveCorroboratedTaskInput {
+  operation: LiveCorroboratedOperation;
+  left: number;
+  right: number;
+}
+
+export function isCorroboratedTask(task: Pick<LabTaskState, "family">): boolean {
+  return (task.family as LiveTaskFamily) === LIVE_CORROBORATED_FAMILY;
+}
+
+/**
+ * The one answer a corroborated computation has. The submitter computes it, and
+ * a verifier computes it again independently; the world's `verify` action pays
+ * only when the two match. Shared so the world, the verifier and any cognition
+ * derive the identical result.
+ */
+export function corroboratedAnswer(input: LiveCorroboratedTaskInput): number {
+  switch (input.operation) {
+    case "add": return input.left + input.right;
+    case "subtract": return input.left - input.right;
+    case "multiply": return input.left * input.right;
+    default: throw new Error(`Unknown corroborated operation ${String((input as { operation: string }).operation)}`);
+  }
+}
+
+/**
+ * The id of a corroborated task is a commitment to its own content, so a
+ * replay checks the event against itself without the source file, exactly as
+ * external work does. The domain differs so the two families can never collide.
+ */
+export function corroboratedTaskId(
+  createdTick: number,
+  deadlineTick: number,
+  input: LiveCorroboratedTaskInput,
+): string {
+  return `task:cor:${hashValue({
+    domain: "agent-native-universe/lab/live/corroborated-task/v1",
+    createdTick,
+    deadlineTick,
+    input,
+  })}`;
+}
+
+/** Validate a corroborated task exactly as both the world and the verifier must. */
+export function assertCorroboratedTask(task: LabTaskState, tick: number): void {
+  if (!isCorroboratedTask(task)) throw new Error("A corroborated task must carry family corroborated");
+  const input = task.input as Partial<LiveCorroboratedTaskInput> | null;
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new Error("Corroborated task input must be an object");
+  }
+  if (
+    typeof input.operation !== "string"
+    || !LIVE_CORROBORATED_OPERATIONS.includes(input.operation as LiveCorroboratedOperation)
+  ) {
+    throw new Error(`Corroborated task input.operation must be one of ${LIVE_CORROBORATED_OPERATIONS.join(", ")}`);
+  }
+  for (const field of ["left", "right"] as const) {
+    const value = input[field];
+    if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+      throw new Error(`Corroborated task input.${field} must be a safe integer`);
+    }
+    if (Math.abs(value) > LIVE_CORROBORATED_OPERAND_MAX) {
+      throw new Error(`Corroborated task input.${field} exceeds ${LIVE_CORROBORATED_OPERAND_MAX}`);
+    }
+  }
+  for (const key of Object.keys(input)) {
+    if (!["operation", "left", "right"].includes(key)) {
+      throw new Error(`Corroborated task input contains unknown field ${key}`);
+    }
+  }
+  if (task.status !== "available") throw new Error("A recorded corroborated task must start available");
+  if (task.createdTick !== tick) throw new Error("Corroborated task createdTick must equal the tick it enters on");
+  if (!Number.isSafeInteger(task.deadlineTick) || task.deadlineTick < tick) {
+    throw new Error("Corroborated task deadlineTick must be a safe integer at or after its tick");
+  }
+  if (
+    task.claimedBy !== undefined
+    || task.submittedBy !== undefined
+    || task.completedTick !== undefined
+    || task.evaluationEventId !== undefined
+  ) {
+    throw new Error("A recorded corroborated task cannot carry lifecycle fields");
+  }
+  const expectedId = corroboratedTaskId(task.createdTick, task.deadlineTick, input as LiveCorroboratedTaskInput);
+  if (task.id !== expectedId) throw new Error("Corroborated task id is not the commitment to its own content");
+}
+
+/**
+ * Whether an accepted submission has been independently corroborated: at least
+ * one verification of it, by an agent other than its own author, whose verdict
+ * is true. This is the condition that releases the withheld reward, and both
+ * the world and the verifier read it from the same replayed state.
+ */
+export function hasIndependentCorroboration(state: WorldState, submissionId: string, submitterId: string): boolean {
+  return Object.values(state.verifications).some((verification) => (
+    verification.submissionId === submissionId
+    && verification.verifierId !== submitterId
+    && verification.verdict === true
+  ));
+}
+
 /** Open (still occupying backlog) tasks — the capacity both sides count. */
 export function openTaskBacklog(state: WorldState): number {
   return Object.values(state.tasks)
@@ -477,6 +616,74 @@ export function liveThinkingDebit(
     }
   }
   return { cost, overdraft };
+}
+
+/** Live-only collaboration dividend (design: make the graph individually pay).
+ * Each agent linked to the completer of an accepted task earns a fixed fraction
+ * of that task's reward, funded from the treasury that remains after the main
+ * reward is paid. Paid greedily in a fixed order — linked peer id ascending,
+ * then resource order — so world.ts (which emits the transfers) and the
+ * protocol verifier (which regenerates them) produce the identical sequence,
+ * and a transfer the treasury can no longer afford is skipped identically on
+ * both sides. Empty when the completer has no links. */
+export const LIVE_REFERRAL_BONUS_PERMILLE = 150;
+export const LIVE_REFERRAL_BONUS_REASON = "referral-bonus";
+
+/** Live-only referral bonus: the agent that routed a task to the specialist
+ * who completed it earns a fixed fraction of the reward, from the treasury
+ * remaining after the main reward and any dividends. Deterministic order
+ * (resource order), affordable transfers only — regenerated identically by
+ * both world.ts and the protocol verifier. */
+export function liveReferralBonus(
+  reward: ResourceVector,
+  referrerId: string,
+  treasuryRemaining: ResourceVector,
+): LiveDividendTransfer[] {
+  const remaining: Record<ResourceKind, number> = { ...treasuryRemaining };
+  const out: LiveDividendTransfer[] = [];
+  for (const resource of LIVE_RESOURCE_KINDS) {
+    const amount = multiplyDivideFloor(reward[resource], LIVE_REFERRAL_BONUS_PERMILLE, 1000);
+    if (amount > 0 && remaining[resource] >= amount) {
+      out.push({ toId: referrerId, resource, amount });
+      remaining[resource] -= amount;
+    }
+  }
+  return out;
+}
+
+export const LIVE_LINK_DIVIDEND_PERMILLE = 200;
+export const LIVE_LINK_DIVIDEND_REASON = "link-dividend";
+
+export interface LiveDividendTransfer {
+  toId: string;
+  resource: ResourceKind;
+  amount: number;
+}
+
+export function liveLinkDividends(
+  reward: ResourceVector,
+  links: WorldState["links"],
+  completerId: string,
+  treasuryAfterMainReward: ResourceVector,
+): LiveDividendTransfer[] {
+  const peers = new Set<string>();
+  for (const link of Object.values(links)) {
+    if (link.left === completerId && link.right !== completerId) peers.add(link.right);
+    else if (link.right === completerId && link.left !== completerId) peers.add(link.left);
+  }
+  if (peers.size === 0) return [];
+  const remaining: Record<ResourceKind, number> = { ...treasuryAfterMainReward };
+  const out: LiveDividendTransfer[] = [];
+  for (const toId of [...peers].sort(compareCodeUnits)) {
+    for (const resource of LIVE_RESOURCE_KINDS) {
+      const amount = multiplyDivideFloor(reward[resource], LIVE_LINK_DIVIDEND_PERMILLE, 1000);
+      if (amount > 0 && remaining[resource] >= amount) {
+        out.push({ toId, resource, amount });
+        remaining[resource] -= amount;
+      }
+    }
+  }
+  return out;
 }
 
 /** The reason string of the violation an overdrawn consultation records. */

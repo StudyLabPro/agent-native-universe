@@ -1,6 +1,6 @@
 import type { JsonObject, JsonValue } from "../core/types.js";
 import { compareCodeUnits } from "./canonical.js";
-import { learningFamilyOf } from "./epoch-rules.js";
+import { corroboratedAnswer, learningFamilyOf, type LiveCorroboratedOperation } from "./epoch-rules.js";
 import { LAB_POLICY_ID } from "./manifest.js";
 import {
   PPM,
@@ -173,6 +173,15 @@ export function solveTask(task: TaskObservation): JsonValue {
     // external tasks are graded by a recorded verdict (phase L3b).
     case "external":
       throw new Error("External tasks have no deterministic solution");
+    // Corroborated work carries a closed-form computation on purpose: it is the
+    // one live family a peer can verify by recomputing. The deterministic solver
+    // recomputes it here exactly as the submitter and verifier do.
+    case "corroborated":
+      return corroboratedAnswer({
+        operation: stringValue(input.operation, "corroborated.operation") as LiveCorroboratedOperation,
+        left: integerValue(input.left, "corroborated.left"),
+        right: integerValue(input.right, "corroborated.right"),
+      });
     case "arithmetic": {
       const left = integerValue(input.left, "arithmetic.left");
       const right = integerValue(input.right, "arithmetic.right");

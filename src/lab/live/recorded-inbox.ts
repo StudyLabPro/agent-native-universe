@@ -106,6 +106,18 @@ export function requiredInboxTick(
   return value as number;
 }
 
+export function requiredInboxInteger(
+  record: Record<string, unknown>,
+  field: string,
+  what: string,
+): number {
+  const value = record[field];
+  if (!Number.isSafeInteger(value)) {
+    throw new RecordedInputError(`${what} requires a safe integer ${field}`);
+  }
+  return value as number;
+}
+
 export function assertKnownFields(
   record: Record<string, unknown>,
   allowed: readonly string[],

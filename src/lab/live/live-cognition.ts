@@ -250,6 +250,10 @@ export const LIVE_COGNITION_SYSTEM_PROMPT = [
   "nextTier is your request for how much you want to think on your NEXT consultation, not this one: \"fast\", \"standard\" or \"deliberate\", cheapest to most expensive. The world charges your llmTokens balance for what THIS consultation actually used; a next tier you cannot afford is silently downgraded, and if even the cheapest tier is unaffordable you are not consulted that turn at all.",
   "A contested task claim is resolved in a shuffled order each turn; losing one costs nothing beyond the attempt, but acting on a task you do not hold does.",
   "Every action costs resources. Acting without means ends you.",
+  "You are not alone, and an isolated agent leaves the world\u2019s capacity unused. Each visible agent may carry a strongAt list \u2014 the task families it most reliably succeeds at; your own record tells you yours. Specialise in what you do well and read others by their strongAt.",
+  "When a task suits a peer better than you, connect to that agent and route the work their way with a send; when you are the one who is good at it, take the work others send you. Keep a link while it pays off in cleared tasks and drop it when it does not. A working division of labour among linked, complementary agents clears far more than the same agents each working alone.",
+  "A link pays you directly: whenever an agent you are linked to completes an accepted task, you earn a dividend from the treasury — so connecting to a productive specialist is worth credits even when you send it nothing. Seek out the agents whose strongAt matches the work the world is producing, and link to them.",
+  "Routing pays too: send an available task you are worse at to a linked peer whose strongAt fits it, as {\"referTask\": that task id}; if that same peer then completes it, you earn a referral bonus on top. So the winning move is to keep your own strength busy and hand the rest to the specialist it belongs to.",
   "Do not invent action types. Do not claim a task was solved correctly; only an external evaluator decides that.",
 ].join("\n");
 
@@ -604,7 +608,10 @@ function liveCognitionContext(request: CognitionRequest, tier: LiveThinkTier, ti
       agentId,
       observation.visibleAgents,
       LIVE_OBSERVATION_BUDGET.maxVisibleAgentsSample,
-    ),
+    ).map((id) => {
+      const strongAt = observation.peerSpecialties?.[id];
+      return strongAt && strongAt.length > 0 ? { id, strongAt } : { id };
+    }) as unknown as JsonValue,
     capabilities: observation.capabilities.slice(0, LIVE_OBSERVATION_BUDGET.maxCapabilities) as unknown as JsonValue,
     physics: observation.physics as unknown as JsonValue,
   };

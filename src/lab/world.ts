@@ -2,16 +2,25 @@ import type { JsonObject, JsonValue } from "../core/types.js";
 import { isUnsupportedAction, unsupportedActionReason } from "./action-rules.js";
 import { assertRoleNeutralGenesis, createGenesisAgents } from "./agent-factory.js";
 import { createCapabilityState, executeCapabilityPlan } from "./capability-registry.js";
-import { hashValue } from "./canonical.js";
+import { compareCodeUnits, hashValue } from "./canonical.js";
 import { validateGenesisConfig } from "./config.js";
 import { createObservationFrame, observeWorldFromFrame } from "./environment.js";
 import {
   LIVE_COGNITION_OVERDRAFT_REASON,
+  LIVE_CORROBORATION_REASON,
   LiveExhaustionTracker,
+  assertCorroboratedTask,
   calibrationTaskCount,
   epochBoundaryExpiries,
+  hasIndependentCorroboration,
   inheritedGenesisOf,
+  isCorroboratedTask,
   isExternalTask,
+  isLiveMode,
+  liveLinkDividends,
+  LIVE_LINK_DIVIDEND_REASON,
+  liveReferralBonus,
+  LIVE_REFERRAL_BONUS_REASON,
   liveThinkingDebit,
   openTaskBacklog,
   planLiveArchive,
@@ -424,6 +433,7 @@ export class LogicalUniverse {
       const ordered = resolveOrder(this.config, this.#resolutionRng, tick, decisions);
       for (const decision of ordered) await this.#resolve(decision, tick, pendingEvaluation);
       await this.#evaluate(pendingEvaluation, tick, signal);
+      await this.#settleCorroborations(tick);
 
       const recordMetrics = tick % this.config.metricEvery === 0 || tick === this.config.ticks;
       if (recordMetrics) {
@@ -613,10 +623,11 @@ export class LogicalUniverse {
   }
 
   /**
-   * Recorded external work, admitted after the tick's calibration work so the
-   * verifier can regenerate the calibration prefix and then accept the
-   * recorded remainder by form. An external task carries no hidden oracle, so
-   * it is the one kind of work allowed to outlive its epoch.
+   * Recorded work, admitted after the tick's calibration work so the verifier
+   * can regenerate the calibration prefix and then accept the recorded
+   * remainder by form. Neither recorded family carries a hidden oracle, so both
+   * are allowed to outlive their epoch: `external` is graded by a recorded
+   * verdict, `corroborated` by a peer's independent verification.
    */
   async #admitRecordedTasks(tick: number, signal?: AbortSignal): Promise<void> {
     const source = this.#recordedInputs.taskSource;
@@ -624,16 +635,20 @@ export class LogicalUniverse {
     const capacity = Math.max(0, this.config.taskStream.maxBacklog - openTaskBacklog(this.#world));
     if (capacity === 0) return;
     for (const task of await source.next(tick, capacity, signal)) {
-      if (!isExternalTask(task)) throw new Error("A recorded task source may only produce external tasks");
+      const recordedSource = isCorroboratedTask(task) ? "corroborated" : isExternalTask(task) ? "external" : undefined;
+      if (recordedSource === undefined) {
+        throw new Error("A recorded task source may only produce external or corroborated tasks");
+      }
+      if (recordedSource === "corroborated") assertCorroboratedTask(task, tick);
       if (this.#world.tasks[task.id] !== undefined) {
-        throw new Error(`Recorded external task ${task.id} is already in the world`);
+        throw new Error(`Recorded ${recordedSource} task ${task.id} is already in the world`);
       }
       if (openTaskBacklog(this.#world) >= this.config.taskStream.maxBacklog) return;
       await this.#commit({
         tick,
         phase: "task_generation",
         type: "task.created",
-        data: toJsonObject({ task, source: "external" }),
+        data: toJsonObject({ task, source: recordedSource }),
       });
     }
   }
@@ -1157,14 +1172,25 @@ export class LogicalUniverse {
       const task = this.#world.tasks[submission.taskId];
       if (!task) continue;
       try {
-        // Two evaluators, one place. Calibration work has a hidden oracle and
+        // Three graders, one place. Calibration work has a hidden oracle and
         // is graded exactly; recorded external work has none and is graded by
         // a recorded verdict committed verbatim before the evaluation it
-        // justifies, exactly as a model's answer precedes the actions it
-        // steered.
-        const evaluation = isExternalTask(task)
-          ? await this.#recordVerdict(task.id, submission, tick, signal)
-          : this.#evaluator.evaluate(task, submission.id, submission.agentId, submission.result, tick);
+        // justifies; corroborated work is graded by neither — it is completed
+        // provisionally and its reward withheld until a peer independently
+        // verifies it (settled later in `#settleCorroborations`).
+        const corroborated = isCorroboratedTask(task);
+        const evaluation = corroborated
+          ? {
+            taskId: task.id,
+            submissionId: submission.id,
+            accepted: true,
+            qualityPpm: PPM,
+            latencyTicks: tick - task.createdTick,
+            violations: 0,
+          }
+          : isExternalTask(task)
+            ? await this.#recordVerdict(task.id, submission, tick, signal)
+            : this.#evaluator.evaluate(task, submission.id, submission.agentId, submission.result, tick);
         const reward = evaluation.qualityPpm === PPM
           ? this.config.acceptedTaskReward
           : proportionalReward(this.config.acceptedTaskReward, evaluation.qualityPpm);
@@ -1174,7 +1200,8 @@ export class LogicalUniverse {
           data: toJsonObject({ ...evaluation, completedTick: tick }),
         });
         if (
-          evaluation.accepted
+          !corroborated
+          && evaluation.accepted
           && this.#physics.canAfford(this.#world.treasury, reward)
         ) {
           for (const resource of RESOURCE_KINDS) {
@@ -1197,9 +1224,150 @@ export class LogicalUniverse {
               },
             });
           }
+          // Live-only collaboration dividend: peers linked to the completer
+          // share a fraction of the reward, funded from the treasury remaining
+          // after the main reward. This is what makes maintaining a link to a
+          // productive specialist individually worthwhile. The verifier
+          // regenerates the identical sequence from the same shared function.
+          if (isLiveMode(this.manifest)) {
+            const dividends = liveLinkDividends(
+              reward,
+              this.#world.links,
+              submission.agentId,
+              this.#world.treasury,
+            );
+            for (const dividend of dividends) {
+              await this.#commit({
+                tick,
+                phase: "evaluation",
+                type: "resource.transferred",
+                actorId: "@treasury",
+                targetId: dividend.toId,
+                causationId: evaluated.eventId,
+                data: {
+                  fromId: "@treasury",
+                  toId: dividend.toId,
+                  resource: dividend.resource,
+                  amount: dividend.amount,
+                  reason: LIVE_LINK_DIVIDEND_REASON,
+                  taskId: task.id,
+                },
+              });
+            }
+            // Referral bonus: the agent that routed this task to the specialist
+            // who completed it. Paid from the treasury remaining after the main
+            // reward and dividends. The verifier regenerates it identically.
+            const referral = this.#world.referrals?.[task.id];
+            if (
+              referral !== undefined
+              && referral.referee === submission.agentId
+              && referral.referrer !== submission.agentId
+              && this.#world.agents[referral.referrer]?.active === true
+            ) {
+              for (const bonus of liveReferralBonus(reward, referral.referrer, this.#world.treasury)) {
+                await this.#commit({
+                  tick,
+                  phase: "evaluation",
+                  type: "resource.transferred",
+                  actorId: "@treasury",
+                  targetId: bonus.toId,
+                  causationId: evaluated.eventId,
+                  data: {
+                    fromId: "@treasury",
+                    toId: bonus.toId,
+                    resource: bonus.resource,
+                    amount: bonus.amount,
+                    reason: LIVE_REFERRAL_BONUS_REASON,
+                    taskId: task.id,
+                  },
+                });
+              }
+            }
+          }
         }
       } catch (error) {
         await this.#violation(submission.agentId, "verify", `evaluation error: ${errorMessage(error)}`, tick);
+      }
+    }
+  }
+
+  /**
+   * Pay the withheld reward of any corroborated task a peer has now verified.
+   *
+   * A corroborated task was completed provisionally at submit with its reward
+   * withheld into `corroborationOwed`. Here, in the evaluation phase after the
+   * tick's resolution, a task whose submission has picked up an independent
+   * verdict-true verification is settled: an anchor event stamps the ledger
+   * entry `settledBy` (so it can never be settled twice), and the withheld
+   * reward is paid exactly as an accepted task would be — the completer, then
+   * peers linked to the completer (the link dividend, which is precisely why a
+   * verifier keeps a link to the author it corroborates), then a referrer.
+   * The whole sequence is regenerated by the protocol verifier from the same
+   * shared functions, so a desync fails `verifyLiveChain` rather than silently.
+   */
+  async #settleCorroborations(tick: number): Promise<void> {
+    if (!isLiveMode(this.manifest)) return;
+    const owed = this.#world.corroborationOwed;
+    if (owed === undefined) return;
+    for (const taskId of Object.keys(owed).sort(compareCodeUnits)) {
+      const entry = owed[taskId]!;
+      if (entry.settledBy !== undefined) continue;
+      const task = this.#world.tasks[taskId];
+      if (task === undefined || task.evaluationEventId === undefined) continue;
+      const submission = Object.values(this.#world.submissions).find((candidate) => candidate.taskId === taskId);
+      if (submission === undefined || !submission.accepted) continue;
+      if (!hasIndependentCorroboration(this.#world, submission.id, submission.agentId)) continue;
+
+      // The anchor is caused by the original evaluation and, once committed,
+      // marks the ledger entry settled; the payouts below are caused by the
+      // anchor, exactly as accepted-task rewards are caused by task.evaluated.
+      const settled = await this.#commit({
+        tick, phase: "evaluation", type: "corroboration.settled", actorId: submission.agentId,
+        causationId: task.evaluationEventId,
+        data: { taskId: task.id, submissionId: submission.id },
+      });
+
+      const reward = this.config.acceptedTaskReward;
+      if (!this.#physics.canAfford(this.#world.treasury, reward)) continue;
+      for (const resource of RESOURCE_KINDS) {
+        const amount = reward[resource];
+        if (amount === 0) continue;
+        await this.#commit({
+          tick, phase: "evaluation", type: "resource.transferred", actorId: "@treasury", targetId: submission.agentId,
+          causationId: settled.eventId,
+          data: {
+            fromId: "@treasury", toId: submission.agentId, resource, amount,
+            reason: LIVE_CORROBORATION_REASON, taskId: task.id,
+          },
+        });
+      }
+      for (const dividend of liveLinkDividends(reward, this.#world.links, submission.agentId, this.#world.treasury)) {
+        await this.#commit({
+          tick, phase: "evaluation", type: "resource.transferred", actorId: "@treasury", targetId: dividend.toId,
+          causationId: settled.eventId,
+          data: {
+            fromId: "@treasury", toId: dividend.toId, resource: dividend.resource, amount: dividend.amount,
+            reason: LIVE_LINK_DIVIDEND_REASON, taskId: task.id,
+          },
+        });
+      }
+      const referral = this.#world.referrals?.[task.id];
+      if (
+        referral !== undefined
+        && referral.referee === submission.agentId
+        && referral.referrer !== submission.agentId
+        && this.#world.agents[referral.referrer]?.active === true
+      ) {
+        for (const bonus of liveReferralBonus(reward, referral.referrer, this.#world.treasury)) {
+          await this.#commit({
+            tick, phase: "evaluation", type: "resource.transferred", actorId: "@treasury", targetId: bonus.toId,
+            causationId: settled.eventId,
+            data: {
+              fromId: "@treasury", toId: bonus.toId, resource: bonus.resource, amount: bonus.amount,
+              reason: LIVE_REFERRAL_BONUS_REASON, taskId: task.id,
+            },
+          });
+        }
       }
     }
   }
