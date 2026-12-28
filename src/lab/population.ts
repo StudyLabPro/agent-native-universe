@@ -22,13 +22,14 @@ import {
 } from "./genesis.js";
 import {
   createRunManifest,
-  LAB_ENGINE_VERSION,
+  logicalEngineVersion,
   LAB_POLICY_ID,
   LAB_TASK_GENERATOR_ID,
   populationSeed,
 } from "./manifest.js";
 import {
   LAB_SCHEMA_VERSION,
+  LAB_SCIENCE_EXPERIMENT_ID,
   type GenesisConfig,
   type PopulationSummary,
   type RunSummary,
@@ -93,6 +94,14 @@ export class PopulationRunPausedError extends Error {
  */
 export async function runPopulation(options: PopulationRunOptions): Promise<PopulationSummary> {
   validateGenesisConfig(options.config);
+  // Populations are a scientific instrument. Genesis-Live and its canary have
+  // their own identities precisely so that they never become a universe of
+  // the population and never enter a Pareto readout.
+  if (options.config.experimentId !== LAB_SCIENCE_EXPERIMENT_ID) {
+    throw new Error(
+      `Population runs are reserved for experiment ${LAB_SCIENCE_EXPERIMENT_ID}; got ${options.config.experimentId}`,
+    );
+  }
   assertPositiveBoundedInteger(options.universes, MAX_POPULATION_UNIVERSES, "universes");
   if (!options.runsRoot) throw new TypeError("Population runs root must not be empty");
 
@@ -320,7 +329,7 @@ export function createPopulationId(config: GenesisConfig, universes: number): st
     domain: "agent-native-universe/lab/population-identity/v1",
     populationProtocolId: LAB_POPULATION_PROTOCOL_ID,
     implementation: {
-      engineVersion: LAB_ENGINE_VERSION,
+      engineVersion: logicalEngineVersion(config),
       policyId: LAB_POLICY_ID,
       taskGeneratorId: LAB_TASK_GENERATOR_ID,
     },

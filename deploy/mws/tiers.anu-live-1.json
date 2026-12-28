@@ -1,0 +1,32 @@
+{
+  "fast": {
+    "model": "gpt-oss-120b",
+    "maxTokens": 1024,
+    "timeoutMs": 60000,
+    "concurrency": 4,
+    "pricePpm": 1000000,
+    "requestOverrides": {
+      "reasoning_effort": "low"
+    }
+  },
+  "standard": {
+    "model": "gpt-oss-120b",
+    "maxTokens": 4096,
+    "timeoutMs": 120000,
+    "concurrency": 2,
+    "pricePpm": 1000000,
+    "requestOverrides": {
+      "reasoning_effort": "medium"
+    }
+  },
+  "deliberate": {
+    "model": "gpt-oss-120b",
+    "maxTokens": 8192,
+    "timeoutMs": 240000,
+    "concurrency": 1,
+    "pricePpm": 1000000,
+    "requestOverrides": {
+      "reasoning_effort": "high"
+    }
+  }
+}

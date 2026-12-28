@@ -359,7 +359,7 @@ export class TopologyRuntime {
       }
 
       try {
-        const boundary = await author.projectBoundary(peer.snapshot(), before);
+        const boundary = await author.projectBoundary({ id: peer.id, lifecycle: peer.lifecycle }, before);
         if (boundary === null) {
           link.passTurn(authorId, "local agent emitted no boundary", now);
           report.unchangedBoundaries += 1;
@@ -492,7 +492,7 @@ export class TopologyRuntime {
 
     let patch: ProtocolPatch | null = null;
     try {
-      patch = await proposer.suggestProtocolPatch(peer.snapshot(), before);
+      patch = await proposer.suggestProtocolPatch({ id: peer.id, lifecycle: peer.lifecycle }, before);
       if (!patch) patch = link.recommendProtocolPatch();
     } catch (error) {
       this.#captureError(report, now, "agent", proposerId, error, { linkId: link.id, peerId });

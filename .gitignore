@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 dist-test/
 *.log
@@ -7,3 +7,7 @@ dist-test/
 .anu-state/
 runs/
 .superdesign/tmp/
+
+# Локальный файл цели развёртывания (адреса, имя проекта) — вне публичного репозитория.
+deploy/mws/target.env
+deploy/mws/local/

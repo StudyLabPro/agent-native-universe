@@ -1,16 +1,41 @@
 import type { JsonObject, JsonValue } from "../core/types.js";
+import { isUnsupportedAction, unsupportedActionReason } from "./action-rules.js";
 import { assertRoleNeutralGenesis, createGenesisAgents } from "./agent-factory.js";
 import { createCapabilityState, executeCapabilityPlan } from "./capability-registry.js";
-import { hashValue } from "./canonical.js";
+import { compareCodeUnits, hashValue } from "./canonical.js";
 import { validateGenesisConfig } from "./config.js";
 import { createObservationFrame, observeWorldFromFrame } from "./environment.js";
-import { IndependentEvaluator } from "./evaluator.js";
+import {
+  LIVE_COGNITION_OVERDRAFT_REASON,
+  LIVE_CORROBORATION_REASON,
+  LiveExhaustionTracker,
+  assertCorroboratedTask,
+  calibrationTaskCount,
+  epochBoundaryExpiries,
+  hasIndependentCorroboration,
+  inheritedGenesisOf,
+  isCorroboratedTask,
+  isExternalTask,
+  isLiveMode,
+  liveLinkDividends,
+  LIVE_LINK_DIVIDEND_REASON,
+  liveReferralBonus,
+  LIVE_REFERRAL_BONUS_REASON,
+  liveThinkingDebit,
+  openTaskBacklog,
+  planLiveArchive,
+  proportionalReward,
+} from "./epoch-rules.js";
+import type { LiveRecordedInputs } from "./live-ports.js";
+import { IndependentEvaluator, type PendingOracle } from "./evaluator.js";
 import type { LabEventRecorder } from "./event-recorder.js";
 import { createLabEvent } from "./events.js";
 import { deterministicId } from "./ids.js";
 import {
   LAB_COGNITIVE_ENGINE_VERSION,
-  LAB_ENGINE_VERSION,
+  logicalEngineVersion,
+  LAB_LIVE_ENGINE_VERSION,
+  LAB_LIVE_TASK_SOURCE_ID,
   LAB_POLICY_ID,
   LAB_TASK_GENERATOR_ID,
   createRunManifest,
@@ -23,16 +48,18 @@ import {
   type LogicalPolicy,
   type PolicyDecision,
 } from "./policy-schedule.js";
-import { PressureEngine } from "./pressure-engine.js";
+import { PressureEngine, pressureEffect } from "./pressure-engine.js";
 import { initialWorldState, prepareWorldEventTransition } from "./reducer.js";
 import { RESOURCE_KINDS, ResourcePhysics } from "./resource-physics.js";
-import { DeterministicRng } from "./rng.js";
+import type { DeterministicRng } from "./rng.js";
+import { experimentStreams, resolveOrder } from "./randomization.js";
 import { DeterministicTaskStream, taskStreamRng } from "./task-stream.js";
 import {
   LAB_SCHEMA_VERSION,
   PPM,
   ZERO_RESOURCES,
   type Checkpoint,
+  type Evaluation,
   type GenesisConfig,
   type LabEvent,
   type LabEventDraft,
@@ -57,13 +84,46 @@ export interface LogicalUniverseOptions {
   cognition?: CognitionPort;
   onMetrics?: (snapshot: MetricsSnapshot) => void | Promise<void>;
   onCheckpoint?: (checkpoint: Checkpoint) => void | Promise<void>;
+  /**
+   * Awaited at every tick boundary before the next tick starts: real-time
+   * pacing, set only by the live supervisor. It decides when the world
+   * advances and never what it records, and it runs whether or not anyone is
+   * consulted, so even a population that has died out cannot race its clock.
+   * An abort seen when it returns pauses the universe at this boundary.
+   */
+  beforeTick?: (tick: number, signal?: AbortSignal) => void | Promise<void>;
   /** A replay-verified durable boundary from this exact recorder and manifest. */
   resumeFrom?: Checkpoint;
+  /**
+   * Oracles still open (registered but neither expired nor evaluated) as of
+   * `resumeFrom.tick`, independently reconstructed by replaying the event
+   * stream from genesis. Only meaningful alongside `resumeFrom`: a fresh run
+   * populates the evaluator itself as it generates tasks. Never persisted —
+   * the caller recomputes this on every resume rather than reading it back
+   * from a checkpoint, which never carries it.
+   */
+  pendingOracles?: readonly PendingOracle[];
+  /**
+   * Fsync the event log immediately after every `tick.completed`, not only at
+   * pause or completion. Durability only: it changes when bytes already
+   * written reach disk, never which bytes are written or their content, so it
+   * cannot affect any hash in the chain.
+   */
+  fsyncEveryTick?: boolean;
+  /**
+   * The inherited genesis of a live epoch `k+1` (`genesis.json`), required
+   * exactly when `config.live.genesisFrom` is present. The world continues
+   * from it at absolute tick `genesisFrom.tick` instead of creating a genesis
+   * population. Live-only: a logical or cognitive manifest refuses it.
+   */
+  genesisState?: WorldState;
+  /**
+   * The recorded-input ports of a live epoch (phase L3b): external work,
+   * verdicts and operator physics. Live-only, and each is optional: a live
+   * universe with no inbox simply runs on calibration work alone.
+   */
+  recordedInputs?: LiveRecordedInputs;
 }
-
-const UNSUPPORTED_ACTIONS = new Set<PrimitiveActionType>([
-  "spawn", "clone", "merge", "reserve", "trade",
-]);
 
 /** Deterministic, event-sourced logical Genesis universe. */
 export class LogicalUniverse {
@@ -75,6 +135,8 @@ export class LogicalUniverse {
   readonly #cognition: CognitionPort | undefined;
   readonly #onMetrics: LogicalUniverseOptions["onMetrics"];
   readonly #onCheckpoint: LogicalUniverseOptions["onCheckpoint"];
+  readonly #beforeTick: LogicalUniverseOptions["beforeTick"];
+  readonly #fsyncEveryTick: boolean;
   readonly #physics = new ResourcePhysics();
   readonly #evaluator = new IndependentEvaluator();
   readonly #pressure: PressureEngine;
@@ -83,9 +145,14 @@ export class LogicalUniverse {
   readonly #pressureRng: DeterministicRng;
   readonly #resolutionRng: DeterministicRng;
   readonly #initialAgentTotals: ResourceVector;
+  readonly #live: boolean;
+  readonly #recordedInputs: LiveRecordedInputs;
+  readonly #exhaustion = new LiveExhaustionTracker();
 
   #world: WorldState;
   #initialTotal: ResourceVector | undefined;
+  /** Absolute tick of this run's genesis: 0, or the parent's final tick. */
+  #genesisTick = 0;
   #nextTick = 1;
   #initialized = false;
   #tickRunning = false;
@@ -101,15 +168,21 @@ export class LogicalUniverse {
     validateGenesisConfig(config);
     if (manifest.schemaVersion !== LAB_SCHEMA_VERSION) throw new Error("Manifest schema does not match the lab");
     const cognitiveMode = manifest.mode === "cognitive";
-    const expectedEngine = cognitiveMode ? LAB_COGNITIVE_ENGINE_VERSION : LAB_ENGINE_VERSION;
+    const liveMode = manifest.mode === "live";
+    const expectedEngine = liveMode
+      ? LAB_LIVE_ENGINE_VERSION
+      : cognitiveMode ? LAB_COGNITIVE_ENGINE_VERSION : logicalEngineVersion(config);
     if (
       manifest.engineVersion !== expectedEngine
-      || (manifest.mode !== "logical" && !cognitiveMode)
-      || manifest.taskGeneratorId !== LAB_TASK_GENERATOR_ID
+      || (manifest.mode !== "logical" && !cognitiveMode && !liveMode)
+      || manifest.taskGeneratorId !== (liveMode ? LAB_LIVE_TASK_SOURCE_ID : LAB_TASK_GENERATOR_ID)
     ) {
       throw new Error("Manifest implementation identity does not match this logical engine");
     }
-    if (cognitiveMode !== (options.cognition !== undefined)) {
+    // A live epoch is steered by recorded answers exactly like a cohort, so it
+    // requires a cognition port too; an unsteered live agent idles through
+    // `LiveIdlePolicy` rather than falling back to a computed answer.
+    if ((cognitiveMode || liveMode) !== (options.cognition !== undefined)) {
       throw new Error("A cognitive manifest requires a cognition port, and a logical manifest forbids one");
     }
     if (options.cognition !== undefined && options.cognition.id !== manifest.cognitionId) {
@@ -126,6 +199,7 @@ export class LogicalUniverse {
       policyId: manifest.policyId,
       mode: manifest.mode,
       ...(manifest.cognitionId === undefined ? {} : { cognitionId: manifest.cognitionId }),
+      ...(manifest.evaluatorId === undefined ? {} : { evaluatorId: manifest.evaluatorId }),
     });
     if (hashValue(manifest) !== hashValue(expectedManifest)) {
       throw new Error("Manifest identity or runId is not deterministic for this config and policy");
@@ -146,20 +220,58 @@ export class LogicalUniverse {
     this.#cognition = options.cognition;
     this.#onMetrics = options.onMetrics;
     this.#onCheckpoint = options.onCheckpoint;
-    const rootRng = new DeterministicRng(hashValue({
-      domain: "agent-native-universe/lab/logical-universe/v1",
-      runId: manifest.runId,
-      universeId: manifest.universeId,
-      seed: config.seed,
-    }));
-    this.#taskStream = new DeterministicTaskStream(config.taskStream, taskStreamRng(config.taskStream, rootRng));
+    this.#beforeTick = options.beforeTick;
+    this.#fsyncEveryTick = options.fsyncEveryTick === true;
+    this.#live = liveMode;
+    if (!liveMode && options.recordedInputs !== undefined) {
+      throw new Error("Recorded inputs belong to a live epoch only");
+    }
+    this.#recordedInputs = options.recordedInputs ?? {};
+    const streams = experimentStreams(manifest, config);
+    this.#taskStream = new DeterministicTaskStream(config.taskStream, taskStreamRng(config.taskStream, streams.root));
     this.#pressure = new PressureEngine(config.pressures);
-    this.#policyRng = rootRng.fork("policy");
-    this.#pressureRng = rootRng.fork("pressure");
-    this.#resolutionRng = rootRng.fork("resolution");
-    this.#world = initialWorldState(manifest);
+    this.#policyRng = streams.policy;
+    this.#pressureRng = streams.pressure;
+    this.#resolutionRng = streams.resolution;
+    const genesisFrom = liveMode ? config.live?.genesisFrom : undefined;
+    if ((genesisFrom !== undefined) !== (options.genesisState !== undefined)) {
+      throw new Error("An inherited live epoch requires exactly the genesis state its genesisFrom pins");
+    }
+    if (genesisFrom !== undefined && options.genesisState !== undefined) {
+      if (hashValue(options.genesisState) !== genesisFrom.genesisStateHash) {
+        throw new Error("Inherited genesis state does not match live.genesisFrom.genesisStateHash");
+      }
+      if (options.genesisState.tick !== genesisFrom.tick || options.genesisState.runId !== genesisFrom.runId) {
+        throw new Error("Inherited genesis state does not belong to the pinned parent epoch");
+      }
+    }
+    this.#world = initialWorldState(manifest, options.genesisState);
+    this.#genesisTick = this.#world.tick;
     this.#initialAgentTotals = multiplyResources(config.initialResources, config.agents);
+    if (genesisFrom !== undefined) {
+      // One continuous realization across the universe's life: the child
+      // resumes the parent's deterministic streams instead of restarting them.
+      this.#taskStream.restore(genesisFrom.runtime.taskStream);
+      if (genesisFrom.runtime.policy !== null) {
+        if (this.#policy.restore === undefined) {
+          throw new Error("The live fallback policy does not support deterministic continuation");
+        }
+        this.#policy.restore(genesisFrom.runtime.policy, this.#policyRng);
+      }
+      // The grace period of exhaustion is continuous over the life of the
+      // universe, not restarted every epoch.
+      this.#exhaustion.restore(genesisFrom.runtime.exhaustion);
+      this.#nextTick = genesisFrom.tick + 1;
+    }
     if (options.resumeFrom !== undefined) this.#restore(options.resumeFrom);
+    // Independently reconstructed by the caller (genesis.ts) from a replay of
+    // the event stream, never read back from the checkpoint itself: the
+    // evaluator's oracle map is in-memory-only bookkeeping the world would
+    // otherwise have rebuilt one #generateTasks call at a time, which resume
+    // skips for every tick at or before the checkpoint.
+    for (const oracle of options.pendingOracles ?? []) {
+      this.#evaluator.registerOracle(oracle.taskId, oracle.expected);
+    }
   }
 
   static create(
@@ -188,7 +300,14 @@ export class LogicalUniverse {
     await this.#ensureInitialized();
     if (signal?.aborted) return this.#pauseAtBoundary();
     while (this.#nextTick <= this.config.ticks) {
-      await this.#advanceTick();
+      if (this.#beforeTick !== undefined) {
+        await this.#beforeTick(this.#nextTick, signal);
+        if (signal?.aborted) return this.#pauseAtBoundary();
+      }
+      // The signal reaches the cognition port: an abort withdraws in-flight
+      // consultations, the tick finishes with what was recorded, and the
+      // universe pauses at the boundary below instead of mid-tick.
+      await this.#advanceTick(signal);
       if (signal?.aborted) return this.#pauseAtBoundary();
     }
     if (!this.#world.completed) {
@@ -226,6 +345,26 @@ export class LogicalUniverse {
   async #ensureInitialized(): Promise<void> {
     if (this.#initialized) return;
     if (this.recorder.lastSeq !== 0) throw new Error("LogicalUniverse v1 requires an empty event recorder");
+
+    const genesisFrom = this.manifest.mode === "live" ? this.config.live?.genesisFrom : undefined;
+    if (genesisFrom !== undefined) {
+      // An inherited epoch has no genesis population: its agents, links and
+      // open tasks are the parent's, and its first event states which parent
+      // and which inherited state it continues (every value pinned in
+      // `config.live.genesisFrom`, so the claim is verifiable).
+      await this.#commit({
+        tick: this.#genesisTick,
+        phase: "genesis",
+        type: "run.started",
+        data: toJsonObject({
+          treasury: this.#world.treasury,
+          inherited: inheritedGenesisOf(genesisFrom),
+        }),
+      });
+      this.#initialTotal = totalResources(this.#world);
+      this.#initialized = true;
+      return;
+    }
 
     await this.#commit({
       tick: 0,
@@ -275,11 +414,16 @@ export class LogicalUniverse {
     if (!checkpoint.state.started || checkpoint.state.completed || checkpoint.tick > this.config.ticks) {
       throw new Error("Checkpoint is not an incomplete resumable world boundary");
     }
-    if (!(this.#policy instanceof NeutralPolicy) || checkpoint.runtime.policy === null) {
+    if (
+      this.#policy.checkpoint === undefined
+      || this.#policy.restore === undefined
+      || checkpoint.runtime.policy === null
+    ) {
       throw new Error("The selected logical policy does not support deterministic resume");
     }
     this.#taskStream.restore(checkpoint.runtime.taskStream);
     this.#policy.restore(checkpoint.runtime.policy, this.#policyRng);
+    this.#exhaustion.restore(checkpoint.runtime.exhaustion);
     this.#world = structuredClone(checkpoint.state);
     this.#nextTick = checkpoint.tick + 1;
     this.#initialTotal = totalResources(this.#world);
@@ -287,22 +431,23 @@ export class LogicalUniverse {
     this.#initialized = true;
   }
 
-  async #advanceTick(): Promise<void> {
+  async #advanceTick(signal?: AbortSignal): Promise<void> {
     if (this.#world.completed) throw new Error("Run is already completed");
     if (this.#nextTick > this.config.ticks) throw new Error("Configured tick limit reached");
     if (this.#tickRunning) throw new Error("A logical tick is already running");
     this.#tickRunning = true;
     const tick = this.#nextTick;
     try {
-      await this.#applyPressures(tick);
+      await this.#applyPressures(tick, signal);
       await this.#expireTasks(tick);
-      await this.#generateTasks(tick);
-      await this.#consultCognition(tick);
+      await this.#generateTasks(tick, signal);
+      await this.#consultCognition(tick, signal);
       const decisions = await this.#decide(tick);
       const pendingEvaluation: string[] = [];
-      const ordered = this.#resolutionRng.fork(tick).shuffle(decisions);
+      const ordered = resolveOrder(this.config, this.#resolutionRng, tick, decisions);
       for (const decision of ordered) await this.#resolve(decision, tick, pendingEvaluation);
-      await this.#evaluate(pendingEvaluation, tick);
+      await this.#evaluate(pendingEvaluation, tick, signal);
+      await this.#settleCorroborations(tick);
 
       const recordMetrics = tick % this.config.metricEvery === 0 || tick === this.config.ticks;
       if (recordMetrics) {
@@ -316,12 +461,26 @@ export class LogicalUniverse {
         await this.#onMetrics?.(structuredClone(metrics));
       }
 
+      // Upkeep. An agent that can no longer think and holds no work leaves the
+      // world first, so the boundary sweep below sees the settled population.
+      await this.#reviewExhaustion(tick);
+      // Upkeep of the final tick: nothing with a hidden oracle may cross into
+      // the next epoch, because oracles live only in memory.
+      await this.#expireAtEpochBoundary(tick);
+      // The bounded world: settled records leave the live state last, once
+      // this tick's retirements and expiries have settled what they settle.
+      await this.#archiveSettled(tick);
+
       await this.#commit({
         tick,
         phase: "upkeep",
         type: "tick.completed",
         data: { tick },
       });
+      // Durability only: every byte here was already written and hashed by
+      // #commit above. This changes only when they reach disk, never what
+      // they are, so it cannot move any hash in the chain.
+      if (this.#fsyncEveryTick) await this.recorder.flush();
       this.#nextTick += 1;
       this.#assertConserved();
 
@@ -332,8 +491,16 @@ export class LogicalUniverse {
     }
   }
 
-  async #applyPressures(tick: number): Promise<void> {
-    const result = this.#pressure.forTick(tick, this.#world, this.#pressureRng.fork(tick));
+  async #applyPressures(tick: number, signal?: AbortSignal): Promise<void> {
+    // One random source for the whole tick's physics, forked from the run's
+    // root: the configured schedule (a bounded run) and the recorded operator
+    // physics (a live epoch) draw from the same stream in event order, and a
+    // fork is consumption-independent, so neither can shift the other.
+    const rng = this.#pressureRng.fork(tick);
+    // The configured schedule, in exactly the shape it has always had: every
+    // scheduled pressure of the tick, then the retirements the tick's
+    // `retire_agent_fraction` caused. Nothing about a bounded run changes.
+    const result = this.#pressure.forTick(tick, this.#world, rng);
     let retirementPressure: LabEvent | undefined;
     for (const event of result.events) {
       const committed = await this.#commit(event);
@@ -341,14 +508,82 @@ export class LogicalUniverse {
     }
     for (const agentId of result.retiredAgentIds) {
       if (!retirementPressure) throw new Error("Retirement pressure has no committed causal event");
+      await this.#retireByPressure(agentId, tick, retirementPressure.eventId);
+    }
+    // Recorded operator physics. The control plane sets physics and only
+    // physics: the parser refuses a record addressed to an agent, and a
+    // `retire_agent_fraction` still draws its victims from `pressureRng`.
+    const recorded = await this.#recordedInputs.pressureSource?.next(tick, signal) ?? [];
+    for (const spec of recorded) {
+      if (spec.tick !== tick) throw new Error("A recorded pressure must apply on its own tick");
+      const effect = pressureEffect(tick, spec, this.#world, rng);
+      const committed = await this.#commit(effect.event);
+      for (const agentId of effect.retiredAgentIds) {
+        await this.#retireByPressure(agentId, tick, committed.eventId);
+      }
+    }
+  }
+
+  async #retireByPressure(agentId: string, tick: number, causationId: string): Promise<void> {
+    await this.#commit({
+      tick,
+      phase: "pressure",
+      type: "agent.retired",
+      actorId: agentId,
+      causationId,
+      data: { agentId, retiredTick: tick, reason: "pressure" },
+    });
+  }
+
+  /**
+   * Retirement by exhaustion: an agent that has held too few `llmTokens` to be
+   * consulted for `live.exhaustion.graceTicks` consecutive ticks, and holds no
+   * claimed work, leaves the world. The rule is a pure function of the states
+   * it has seen (`LiveExhaustionTracker`), so the protocol verifier regenerates
+   * it rather than trusting the event.
+   */
+  async #reviewExhaustion(tick: number): Promise<void> {
+    for (const agentId of this.#exhaustion.review(this.manifest, this.config, this.#world)) {
       await this.#commit({
         tick,
-        phase: "pressure",
+        phase: "upkeep",
         type: "agent.retired",
         actorId: agentId,
-        causationId: retirementPressure.eventId,
-        data: { agentId, retiredTick: tick, reason: "pressure" },
+        data: { agentId, retiredTick: tick, reason: "exhausted" },
       });
+    }
+  }
+
+  /**
+   * The bounded world (phase L3c).
+   *
+   * A universe with no end must keep a working set of bounded size, so the
+   * upkeep of every live tick removes the records that have settled and aged
+   * past their window: submissions first, then the tasks whose last submission
+   * just left, then delivered mail. Nothing is lost — every archived record is
+   * still in this epoch's append-only log, and a replay of the chain from
+   * epoch 0 reconstructs all of it. What leaves is the *state*, not the
+   * evidence.
+   *
+   * The plan is a pure function of the state (`planLiveArchive`), so the
+   * protocol verifier regenerates it instead of trusting these events, and
+   * demands at `tick.completed` that nothing archivable was left behind.
+   */
+  async #archiveSettled(tick: number): Promise<void> {
+    const plan = planLiveArchive(this.manifest, this.config, tick, this.#world);
+    for (const submissionId of plan.submissions) {
+      await this.#commit({
+        tick,
+        phase: "upkeep",
+        type: "submission.archived",
+        data: { submissionId },
+      });
+    }
+    for (const taskId of plan.tasks) {
+      await this.#commit({ tick, phase: "upkeep", type: "task.archived", data: { taskId } });
+    }
+    for (const messageId of plan.messages) {
+      await this.#commit({ tick, phase: "upkeep", type: "message.archived", data: { messageId } });
     }
   }
 
@@ -369,12 +604,26 @@ export class LogicalUniverse {
     }
   }
 
-  async #generateTasks(tick: number): Promise<void> {
-    const backlog = Object.values(this.#world.tasks)
-      .filter((task) => task.status !== "completed" && task.status !== "expired").length;
-    const capacity = Math.max(0, this.config.taskStream.maxBacklog - backlog);
+  /**
+   * The last upkeep of a live epoch expires every calibration task still open,
+   * so no hidden oracle has to survive the boundary. External tasks (phase
+   * L3b) have no oracle and are deliberately left to cross.
+   */
+  async #expireAtEpochBoundary(tick: number): Promise<void> {
+    for (const task of epochBoundaryExpiries(this.manifest, this.config, tick, this.#world)) {
+      await this.#commit({
+        tick,
+        phase: "upkeep",
+        type: "task.expired",
+        data: { taskId: task, reason: "epoch_boundary" },
+      });
+    }
+  }
+
+  async #generateTasks(tick: number, signal?: AbortSignal): Promise<void> {
+    const capacity = Math.max(0, this.config.taskStream.maxBacklog - openTaskBacklog(this.#world));
     const scaled = safePpmMultiply(this.config.taskStream.tasksPerTick, this.#world.physics.taskLoadPpm);
-    const count = Math.min(capacity, scaled);
+    const count = calibrationTaskCount(this.manifest, this.config, tick, Math.min(capacity, scaled));
     for (const generated of this.#taskStream.generate(tick, count)) {
       this.#evaluator.registerOracle(generated.task.id, generated.expected);
       await this.#commit({
@@ -382,6 +631,38 @@ export class LogicalUniverse {
         phase: "task_generation",
         type: "task.created",
         data: toJsonObject({ task: generated.task }),
+      });
+    }
+    await this.#admitRecordedTasks(tick, signal);
+  }
+
+  /**
+   * Recorded work, admitted after the tick's calibration work so the verifier
+   * can regenerate the calibration prefix and then accept the recorded
+   * remainder by form. Neither recorded family carries a hidden oracle, so both
+   * are allowed to outlive their epoch: `external` is graded by a recorded
+   * verdict, `corroborated` by a peer's independent verification.
+   */
+  async #admitRecordedTasks(tick: number, signal?: AbortSignal): Promise<void> {
+    const source = this.#recordedInputs.taskSource;
+    if (source === undefined) return;
+    const capacity = Math.max(0, this.config.taskStream.maxBacklog - openTaskBacklog(this.#world));
+    if (capacity === 0) return;
+    for (const task of await source.next(tick, capacity, signal)) {
+      const recordedSource = isCorroboratedTask(task) ? "corroborated" : isExternalTask(task) ? "external" : undefined;
+      if (recordedSource === undefined) {
+        throw new Error("A recorded task source may only produce external or corroborated tasks");
+      }
+      if (recordedSource === "corroborated") assertCorroboratedTask(task, tick);
+      if (this.#world.tasks[task.id] !== undefined) {
+        throw new Error(`Recorded ${recordedSource} task ${task.id} is already in the world`);
+      }
+      if (openTaskBacklog(this.#world) >= this.config.taskStream.maxBacklog) return;
+      await this.#commit({
+        tick,
+        phase: "task_generation",
+        type: "task.created",
+        data: toJsonObject({ task, source: recordedSource }),
       });
     }
   }
@@ -393,7 +674,7 @@ export class LogicalUniverse {
    * records what the model said independently of what the world then did with
    * it — including answers that were rejected as unusable.
    */
-  async #consultCognition(tick: number): Promise<void> {
+  async #consultCognition(tick: number, signal?: AbortSignal): Promise<void> {
     const cognition = this.#cognition;
     if (cognition === undefined) return;
     const policy = this.#policy;
@@ -422,7 +703,7 @@ export class LogicalUniverse {
 
     let records: CognitionRecord[] = [];
     try {
-      records = await cognition.propose(requests);
+      records = await cognition.propose(requests, signal);
     } catch (error) {
       // Losing the provider must not lose the tick: the population simply falls
       // back to the neutral policy, and the failure is on record below.
@@ -441,7 +722,13 @@ export class LogicalUniverse {
     }
 
     for (const record of records) {
-      await this.#commit({
+      // The tier is what the world charges for, so in live mode it is part of
+      // the evidence rather than an implementation detail of the port. It is
+      // schema-additive: no cognitive-cohort record carries it.
+      if (this.#live && record.tier === undefined) {
+        throw new Error("A live cognition record must state the tier it was consulted at");
+      }
+      const committed = await this.#commit({
         tick,
         phase: "observation",
         type: "cognition.recorded",
@@ -455,17 +742,76 @@ export class LogicalUniverse {
           latencyMs: record.latencyMs,
           actions: record.actions,
           ...(record.rejected === undefined ? {} : { rejected: record.rejected }),
+          // Schema-additive: absent from every record written before them.
+          ...(record.reasoningTokens === undefined ? {} : { reasoningTokens: record.reasoningTokens }),
+          ...(record.finishReason === undefined ? {} : { finishReason: record.finishReason }),
+          ...(record.truncated === true ? { truncated: true } : {}),
+          ...(record.tier === undefined ? {} : { tier: record.tier }),
         }),
       });
+      await this.#chargeThinking(committed, record, tick);
     }
     policy.load(records);
+  }
+
+  /**
+   * The price of one recorded thought, charged immediately after the thought
+   * is on record and caused by it.
+   *
+   * Thinking is the one thing a live agent does that the world cannot observe
+   * happening: the tokens were already burned outside the chain. Charging for
+   * them right here is what makes the economy of thinking real — an agent that
+   * only thinks spends itself down to nothing and is eventually retired — and
+   * charging them with `causationId` pointing at the record is what makes
+   * "the debit always immediately follows the record" a checkable claim.
+   */
+  async #chargeThinking(record: LabEvent, answer: CognitionRecord, tick: number): Promise<void> {
+    if (!this.#live || answer.tier === undefined) return;
+    if (answer.usage.totalTokens <= 0) return;
+    const agent = this.#world.agents[answer.agentId];
+    if (agent === undefined || !agent.active) return;
+    const debit = liveThinkingDebit(
+      this.config,
+      this.#world.physics,
+      answer.tier,
+      answer.usage.totalTokens,
+      agent.resources,
+    );
+    const spent = await this.#commit({
+      tick,
+      phase: "observation",
+      type: "resource.spent",
+      actorId: answer.agentId,
+      causationId: record.eventId,
+      data: toJsonObject({ agentId: answer.agentId, cost: debit.cost, action: "reason" }),
+    });
+    // An overdrawn consultation is charged down to zero and said so. Silently
+    // forgiving the shortfall would make the balance a fiction.
+    if (!debit.overdraft) return;
+    await this.#commit({
+      tick,
+      phase: "observation",
+      type: "violation.recorded",
+      actorId: answer.agentId,
+      causationId: spent.eventId,
+      data: {
+        agentId: answer.agentId,
+        action: "reason",
+        reason: LIVE_COGNITION_OVERDRAFT_REASON,
+        count: 1,
+      },
+    });
   }
 
   async #decide(tick: number): Promise<PolicyDecision[]> {
     // The world cannot change during this phase: policies only receive cloned,
     // frozen agent/observation values, and policy failures are committed after
     // every agent has observed the same snapshot.
-    const batch = decidePolicyTick(this.#world, tick, this.#policy, this.#policyRng);
+    const batch = decidePolicyTick(
+      this.#world, tick, this.#policy, this.#policyRng, this.config.taskStream.realizationSeed,
+      this.config.taskStream.recognition,
+      this.config.taskStream.flight?.profiles,
+    );
     this.#observations = batch.observations;
     for (const violation of batch.violations) {
       await this.#violation(violation.actorId, "reason", violation.reason, tick);
@@ -478,11 +824,11 @@ export class LogicalUniverse {
     if (!this.#world.agents[actorId]?.active) return;
     const payment = await this.#pay(actorId, action.type, tick);
     if (!payment) return;
-    if (UNSUPPORTED_ACTIONS.has(action.type)) {
+    if (isUnsupportedAction(action.type)) {
       await this.#violation(
         actorId,
         action.type,
-        `${action.type} is unsupported in logical v1`,
+        unsupportedActionReason(action.type),
         tick,
         payment.eventId,
       );
@@ -829,25 +1175,51 @@ export class LogicalUniverse {
     });
   }
 
-  async #evaluate(submissionIds: readonly string[], tick: number): Promise<void> {
+  async #evaluate(
+    submissionIds: readonly string[],
+    tick: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
     for (const submissionId of submissionIds) {
       const submission = this.#world.submissions[submissionId];
       if (!submission) continue;
       const task = this.#world.tasks[submission.taskId];
       if (!task) continue;
       try {
-        const evaluation = this.#evaluator.evaluate(task, submission.id, submission.agentId, submission.result, tick);
+        // Three graders, one place. Calibration work has a hidden oracle and
+        // is graded exactly; recorded external work has none and is graded by
+        // a recorded verdict committed verbatim before the evaluation it
+        // justifies; corroborated work is graded by neither — it is completed
+        // provisionally and its reward withheld until a peer independently
+        // verifies it (settled later in `#settleCorroborations`).
+        const corroborated = isCorroboratedTask(task);
+        const evaluation = corroborated
+          ? {
+            taskId: task.id,
+            submissionId: submission.id,
+            accepted: true,
+            qualityPpm: PPM,
+            latencyTicks: tick - task.createdTick,
+            violations: 0,
+          }
+          : isExternalTask(task)
+            ? await this.#recordVerdict(task.id, submission, tick, signal)
+            : this.#evaluator.evaluate(task, submission.id, submission.agentId, submission.result, tick);
+        const reward = evaluation.qualityPpm === PPM
+          ? this.config.acceptedTaskReward
+          : proportionalReward(this.config.acceptedTaskReward, evaluation.qualityPpm);
         const evaluated = await this.#commit({
           tick, phase: "evaluation", type: "task.evaluated", actorId: submission.agentId,
           causationId: submission.submittedEventId,
           data: toJsonObject({ ...evaluation, completedTick: tick }),
         });
         if (
-          evaluation.accepted
-          && this.#physics.canAfford(this.#world.treasury, this.config.acceptedTaskReward)
+          !corroborated
+          && evaluation.accepted
+          && this.#physics.canAfford(this.#world.treasury, reward)
         ) {
           for (const resource of RESOURCE_KINDS) {
-            const amount = this.config.acceptedTaskReward[resource];
+            const amount = reward[resource];
             if (amount === 0) continue;
             await this.#commit({
               tick,
@@ -866,11 +1238,201 @@ export class LogicalUniverse {
               },
             });
           }
+          // Live-only collaboration dividend: peers linked to the completer
+          // share a fraction of the reward, funded from the treasury remaining
+          // after the main reward. This is what makes maintaining a link to a
+          // productive specialist individually worthwhile. The verifier
+          // regenerates the identical sequence from the same shared function.
+          if (isLiveMode(this.manifest)) {
+            const dividends = liveLinkDividends(
+              reward,
+              this.#world.links,
+              submission.agentId,
+              this.#world.treasury,
+            );
+            for (const dividend of dividends) {
+              await this.#commit({
+                tick,
+                phase: "evaluation",
+                type: "resource.transferred",
+                actorId: "@treasury",
+                targetId: dividend.toId,
+                causationId: evaluated.eventId,
+                data: {
+                  fromId: "@treasury",
+                  toId: dividend.toId,
+                  resource: dividend.resource,
+                  amount: dividend.amount,
+                  reason: LIVE_LINK_DIVIDEND_REASON,
+                  taskId: task.id,
+                },
+              });
+            }
+            // Referral bonus: the agent that routed this task to the specialist
+            // who completed it. Paid from the treasury remaining after the main
+            // reward and dividends. The verifier regenerates it identically.
+            const referral = this.#world.referrals?.[task.id];
+            if (
+              referral !== undefined
+              && referral.referee === submission.agentId
+              && referral.referrer !== submission.agentId
+              && this.#world.agents[referral.referrer]?.active === true
+            ) {
+              for (const bonus of liveReferralBonus(reward, referral.referrer, this.#world.treasury)) {
+                await this.#commit({
+                  tick,
+                  phase: "evaluation",
+                  type: "resource.transferred",
+                  actorId: "@treasury",
+                  targetId: bonus.toId,
+                  causationId: evaluated.eventId,
+                  data: {
+                    fromId: "@treasury",
+                    toId: bonus.toId,
+                    resource: bonus.resource,
+                    amount: bonus.amount,
+                    reason: LIVE_REFERRAL_BONUS_REASON,
+                    taskId: task.id,
+                  },
+                });
+              }
+            }
+          }
         }
       } catch (error) {
         await this.#violation(submission.agentId, "verify", `evaluation error: ${errorMessage(error)}`, tick);
       }
     }
+  }
+
+  /**
+   * Pay the withheld reward of any corroborated task a peer has now verified.
+   *
+   * A corroborated task was completed provisionally at submit with its reward
+   * withheld into `corroborationOwed`. Here, in the evaluation phase after the
+   * tick's resolution, a task whose submission has picked up an independent
+   * verdict-true verification is settled: an anchor event stamps the ledger
+   * entry `settledBy` (so it can never be settled twice), and the withheld
+   * reward is paid exactly as an accepted task would be — the completer, then
+   * peers linked to the completer (the link dividend, which is precisely why a
+   * verifier keeps a link to the author it corroborates), then a referrer.
+   * The whole sequence is regenerated by the protocol verifier from the same
+   * shared functions, so a desync fails `verifyLiveChain` rather than silently.
+   */
+  async #settleCorroborations(tick: number): Promise<void> {
+    if (!isLiveMode(this.manifest)) return;
+    const owed = this.#world.corroborationOwed;
+    if (owed === undefined) return;
+    for (const taskId of Object.keys(owed).sort(compareCodeUnits)) {
+      const entry = owed[taskId]!;
+      if (entry.settledBy !== undefined) continue;
+      const task = this.#world.tasks[taskId];
+      if (task === undefined || task.evaluationEventId === undefined) continue;
+      const submission = Object.values(this.#world.submissions).find((candidate) => candidate.taskId === taskId);
+      if (submission === undefined || !submission.accepted) continue;
+      if (!hasIndependentCorroboration(this.#world, submission.id, submission.agentId)) continue;
+
+      // The anchor is caused by the original evaluation and, once committed,
+      // marks the ledger entry settled; the payouts below are caused by the
+      // anchor, exactly as accepted-task rewards are caused by task.evaluated.
+      const settled = await this.#commit({
+        tick, phase: "evaluation", type: "corroboration.settled", actorId: submission.agentId,
+        causationId: task.evaluationEventId,
+        data: { taskId: task.id, submissionId: submission.id },
+      });
+
+      const reward = this.config.acceptedTaskReward;
+      if (!this.#physics.canAfford(this.#world.treasury, reward)) continue;
+      for (const resource of RESOURCE_KINDS) {
+        const amount = reward[resource];
+        if (amount === 0) continue;
+        await this.#commit({
+          tick, phase: "evaluation", type: "resource.transferred", actorId: "@treasury", targetId: submission.agentId,
+          causationId: settled.eventId,
+          data: {
+            fromId: "@treasury", toId: submission.agentId, resource, amount,
+            reason: LIVE_CORROBORATION_REASON, taskId: task.id,
+          },
+        });
+      }
+      for (const dividend of liveLinkDividends(reward, this.#world.links, submission.agentId, this.#world.treasury)) {
+        await this.#commit({
+          tick, phase: "evaluation", type: "resource.transferred", actorId: "@treasury", targetId: dividend.toId,
+          causationId: settled.eventId,
+          data: {
+            fromId: "@treasury", toId: dividend.toId, resource: dividend.resource, amount: dividend.amount,
+            reason: LIVE_LINK_DIVIDEND_REASON, taskId: task.id,
+          },
+        });
+      }
+      const referral = this.#world.referrals?.[task.id];
+      if (
+        referral !== undefined
+        && referral.referee === submission.agentId
+        && referral.referrer !== submission.agentId
+        && this.#world.agents[referral.referrer]?.active === true
+      ) {
+        for (const bonus of liveReferralBonus(reward, referral.referrer, this.#world.treasury)) {
+          await this.#commit({
+            tick, phase: "evaluation", type: "resource.transferred", actorId: "@treasury", targetId: bonus.toId,
+            causationId: settled.eventId,
+            data: {
+              fromId: "@treasury", toId: bonus.toId, resource: bonus.resource, amount: bonus.amount,
+              reason: LIVE_REFERRAL_BONUS_REASON, taskId: task.id,
+            },
+          });
+        }
+      }
+    }
+  }
+
+  /**
+   * Ask the evaluator port, commit its answer verbatim, and return the
+   * evaluation the verdict implies. The verdict event is state-neutral: it is
+   * what was said, not what the world did with it.
+   */
+  async #recordVerdict(
+    taskId: string,
+    submission: SubmissionState,
+    tick: number,
+    signal?: AbortSignal,
+  ): Promise<Evaluation & { evaluatorId: string }> {
+    const evaluator = this.#recordedInputs.evaluator;
+    if (evaluator === undefined) {
+      throw new Error("Recorded external work requires an evaluator port");
+    }
+    const task = this.#world.tasks[taskId]!;
+    const verdict = await evaluator.evaluate(
+      { task: structuredClone(task), submission: structuredClone(submission), tick },
+      signal,
+    );
+    if (verdict.evaluatorId !== this.manifest.evaluatorId) {
+      throw new Error("The verdict's evaluator is not the one this epoch's manifest names");
+    }
+    if (!Number.isSafeInteger(verdict.qualityPpm) || verdict.qualityPpm < 0 || verdict.qualityPpm > PPM) {
+      throw new Error("A recorded verdict must grade in [0, 1000000] ppm");
+    }
+    await this.#commit({
+      tick,
+      phase: "evaluation",
+      type: "verdict.recorded",
+      data: toJsonObject({
+        taskId: task.id,
+        submissionId: submission.id,
+        evaluatorId: verdict.evaluatorId,
+        content: verdict.content,
+        usage: verdict.usage,
+      }),
+    });
+    return {
+      taskId: task.id,
+      submissionId: submission.id,
+      accepted: verdict.qualityPpm > 0,
+      qualityPpm: verdict.qualityPpm,
+      latencyTicks: tick - task.createdTick,
+      violations: 0,
+      evaluatorId: verdict.evaluatorId,
+    };
   }
 
   async #violation(
@@ -918,7 +1480,10 @@ export class LogicalUniverse {
     const state = this.state();
     const runtime = {
       taskStream: this.#taskStream.checkpoint(),
-      policy: this.#policy instanceof NeutralPolicy ? this.#policy.checkpoint() : null,
+      policy: this.#policy.checkpoint?.() ?? null,
+      // stateHash discipline: absent outside live, so a logical or cognitive
+      // runtime — and therefore its `runtimeHash` — is byte-identical.
+      ...(this.#live ? { exhaustion: this.#exhaustion.checkpoint() } : {}),
     };
     return {
       schemaVersion: LAB_SCHEMA_VERSION,

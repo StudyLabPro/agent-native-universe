@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="660" viewBox="0 0 840 660" role="img" aria-labelledby="title desc">
+<title id="title">Scheduling under partial visibility</title>
+<desc id="desc">Cumulative differences per seed relative to independent claiming. The shaded area starts when demand quadruples at tick 400.</desc>
+<rect width="840" height="660" fill="white"/>
+<g font-family="system-ui,sans-serif" font-size="16" fill="#142d40">
+<text x="28" y="36" font-size="23" font-weight="bold">Partial visibility · 30 paired worlds</text>
+<text x="28" y="63">Mean cumulative difference per world relative to independent claiming</text>
+<path d="M28 88h38" stroke="#006b74" stroke-width="3"/><text x="76" y="94">Peer forwarding</text>
+<path d="M247 88h38" stroke="#9c480d" stroke-width="3" stroke-dasharray="8 4"/><text x="295" y="94">Central dispatch</text>
+<rect x="548" y="78" width="26" height="16" fill="#eef2f8"/><text x="582" y="93">Fourfold task load</text>
+<text x="28" y="132" font-weight="bold">Extra messages</text>
+<rect x="556" y="149" width="236" height="174" fill="#eef2f8"/>
+<path d="M84 323h708" stroke="#687984"/>
+<text x="74" y="328" text-anchor="end" font-size="13">0</text>
+<path d="M84 265h708" stroke="#d9e1e6"/>
+<text x="74" y="270" text-anchor="end" font-size="13">1000</text>
+<path d="M84 207h708" stroke="#d9e1e6"/>
+<text x="74" y="212" text-anchor="end" font-size="13">2000</text>
+<path d="M84 149h708" stroke="#d9e1e6"/>
+<text x="74" y="154" text-anchor="end" font-size="13">3000</text>
+<polyline points="84,323 113.5,320.27 143,317.49 172.5,314.65 202,311.86 231.5,309.02 261,306.24 290.5,303.4 320,300.61 349.5,297.77 379,294.99 408.5,292.2 438,289.37 467.5,286.59 497,283.8 526.5,281.02 556,278.06 585.5,266.92 615,255.79 644.5,244.59 674,233.46 703.5,222.32 733,211.13 762.5,199.99 792,188.86" fill="none" stroke="#9c480d" stroke-width="3" stroke-dasharray="8 4"/>
+<polyline points="84,323 113.5,323 143,323 172.5,323 202,323 231.5,323 261,323 290.5,323 320,323 349.5,323 379,323 408.5,323 438,323 467.5,323 497,323 526.5,323 556,323 585.5,322.67 615,319.47 644.5,312.42 674,300.18 703.5,281.7 733,259.17 762.5,235.97 792,212.77" fill="none" stroke="#006b74" stroke-width="3" stroke-dasharray="none"/>
+<text x="84" y="344" font-size="13" text-anchor="middle">0</text>
+<text x="202" y="344" font-size="13" text-anchor="middle">100</text>
+<text x="320" y="344" font-size="13" text-anchor="middle">200</text>
+<text x="438" y="344" font-size="13" text-anchor="middle">300</text>
+<text x="556" y="344" font-size="13" text-anchor="middle">400</text>
+<text x="674" y="344" font-size="13" text-anchor="middle">500</text>
+<text x="792" y="344" font-size="13" text-anchor="middle">600</text>
+<text x="28" y="388" font-weight="bold">Additional on-time completions</text>
+<rect x="556" y="405" width="236" height="174" fill="#eef2f8"/>
+<path d="M84 579h708" stroke="#d9e1e6"/>
+<text x="74" y="584" text-anchor="end" font-size="13">-150</text>
+<path d="M84 535.5h708" stroke="#d9e1e6"/>
+<text x="74" y="540.5" text-anchor="end" font-size="13">-100</text>
+<path d="M84 492h708" stroke="#d9e1e6"/>
+<text x="74" y="497" text-anchor="end" font-size="13">-50</text>
+<path d="M84 448.5h708" stroke="#687984"/>
+<text x="74" y="453.5" text-anchor="end" font-size="13">0</text>
+<path d="M84 405h708" stroke="#d9e1e6"/>
+<text x="74" y="410" text-anchor="end" font-size="13">50</text>
+<polyline points="84,448.5 113.5,450.24 143,450.24 172.5,450.24 202,449.37 231.5,450.24 261,450.24 290.5,450.24 320,450.24 349.5,450.24 379,450.24 408.5,450.24 438,450.27 467.5,450.65 497,450.65 526.5,450.65 556,450.65 585.5,450.07 615,445.34 644.5,441.05 674,438.29 703.5,434.38 733,429.62 762.5,426.66 792,422.46" fill="none" stroke="#9c480d" stroke-width="3" stroke-dasharray="8 4"/>
+<polyline points="84,448.5 113.5,448.5 143,448.5 172.5,448.5 202,448.5 231.5,448.5 261,448.5 290.5,448.5 320,448.5 349.5,448.5 379,448.5 408.5,448.5 438,448.5 467.5,448.5 497,448.5 526.5,448.5 556,448.5 585.5,448.56 615,450.24 644.5,454.56 674,461.81 703.5,472.02 733,485.85 762.5,514.48 792,575.14" fill="none" stroke="#006b74" stroke-width="3" stroke-dasharray="none"/>
+<text x="84" y="600" font-size="13" text-anchor="middle">0</text>
+<text x="202" y="600" font-size="13" text-anchor="middle">100</text>
+<text x="320" y="600" font-size="13" text-anchor="middle">200</text>
+<text x="438" y="600" font-size="13" text-anchor="middle">300</text>
+<text x="556" y="600" font-size="13" text-anchor="middle">400</text>
+<text x="674" y="600" font-size="13" text-anchor="middle">500</text>
+<text x="792" y="600" font-size="13" text-anchor="middle">600</text>
+<text x="438" y="635" text-anchor="middle">Logical tick</text>
+</g>
+</svg>

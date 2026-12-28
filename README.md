@@ -31,6 +31,97 @@ NanoAgents can:
 - strengthen, weaken, sleep, reactivate and retire relationships;
 - clone, split and merge while preserving lineage.
 
+### Local observation exchange
+
+`exchangeObservations(observations, edges, rounds)` reproduces the diffusion of
+fragments of a 5×5 grid across four NanoAgents. Run the example in a Node.js
+ES module after `npm run build`.
+
+```js
+import { exchangeObservations } from "agent-native-universe";
+
+const fragments = [0, 1, 2, 3].map(i =>
+  Array.from({ length: 25 }, (_, k) => k === i ? (i % 2 ? -1 : 1) : 0)
+);
+const { states, messages } = await exchangeObservations(
+  fragments, [[0, 1], [1, 2], [2, 3]], 3
+);
+
+console.log(states.map(round => round[3][0])); // [0, 0, 0, 1]
+console.log(messages); // [6, 6, 6]
+```
+
+Each input array has 25 row-major cells. Values `-1` and `1` are observations,
+and `0` means unknown. Overlapping observations must agree, even if the agents
+are disconnected. Each undirected edge must appear once as `[i, j]` with
+`0 <= i < j < 4`. The round count is an integer from zero through three.
+
+The caller fixes the graph. A fresh local `Universe` creates the four agents and
+connects each allowed pair with a `LinkProtocol`. Each call to `Universe.evolve`
+allows both participants one turn. Agents merge their received observations
+only after every link has finished, so a cell travels at most one hop per round.
+`states[0]` contains the inputs and `states[r][i]` is the snapshot of agent `i`
+after round `r`. `messages[r - 1]` counts successful one-way
+`boundary_synchronized` events during that round. An unchanged projection passes
+its turn without adding a message. The experiment measures local information
+propagation. It uses no remote peers, inference model or reconstruction of
+unobserved cells.
+
+#### Local group formation
+
+Pass `{ trackMembers: true }` as the fourth argument to include source indices
+in the same link projections. Each agent starts with its own input index. It
+unions its local set with the sets received from neighbours after each round.
+The smallest index known to that agent represents its group for that round.
+
+```js
+const trace = await exchangeObservations(
+  fragments, [[0, 1], [1, 2], [2, 3]], 3, { trackMembers: true }
+);
+console.log(trace.members.map(round => round[3])); // [[3], [2,3], [1,2,3], [0,1,2,3]]
+console.log(trace.leaders.map(round => round[3])); // [3, 2, 1, 0]
+```
+
+For a fixed graph with successful exchanges, `members[r][i]` is the sorted
+set of sources within `r` hops of agent `i`. Each round extends reach by one
+edge, so after three rounds every four-agent topology has one agreed
+representative per connected component. Before convergence the local groups
+can overlap and their representatives can differ.
+
+This tracks **which agents have been reached**, including agents with empty or
+identical observations. It does not attribute individual cells to sources or
+grant the representative any authority. Membership changes count as real
+transfers. On the chain above, identical grids produce message counts of
+`[6, 6, 6]` with tracking and `[6, 0, 0]` by default. Run
+`npm run build && node --test test/observation-exchange.test.mjs` to compare
+local membership and leaders against shortest paths on all 64 possible graphs.
+
+#### Conflicting observations and corrections
+
+Use `exchangeEvidence` when two agents can disagree. Each observation carries
+its source, cell and version. A source can withdraw a report by sending a
+higher version with value `0`. Agents forward observations only. They leave
+unresolved cells at zero and mark conflicts separately.
+
+```js
+import { exchangeEvidence } from "agent-native-universe";
+
+const trace = await exchangeEvidence({
+  events: [
+    { source: 0, cell: 3, version: 1, value: -1 },
+    { source: 1, cell: 3, version: 1, value: 1 }
+  ],
+  edges: [[0, 1]], rounds: 4,
+  arrivals: [[], [{ source: 1, cell: 3, version: 2, value: 0 }]]
+});
+console.log(trace.states.map(r => r[0][3])); // [-1, 0, -1, -1, -1]
+console.log(trace.conflicts[1]); // [[3], [3], [], []]
+console.log(trace.bytes); // [42, 53, 21, 0]
+```
+
+The [protocol and trace format](docs/EVIDENCE_EXCHANGE.md) explain which
+bytes count, how stale reports are handled and what peer callbacks can see.
+
 ### Autonomous encrypted mesh
 
 The `agent-native-universe/autonomous` entrypoint adds the missing end-to-end connections:
@@ -234,6 +325,18 @@ node dist/lab/runner.js population \
 For a 2 GB runner limit, `--parallel 2` is a starting engineering estimate,
 not a completed live benchmark of 32 universes with 64 agents × 10,000 ticks.
 
+The lab registers exactly three experiment identities: `genesis-1` (the
+scientific track), `genesis-live` (the open-ended Genesis-Live universe,
+`mode: "live"`, engine `genesis-live-v1.0.0`) and `genesis-live-canary` (the
+cognitive cohort path under its own name, universes `U0901+`). The scientific
+instruments (`population`, `baselines`, the Pareto readout) accept only
+`genesis-1`; the scientific engines refuse live evidence fail-closed; and
+`npm run check:live-isolation` regenerates the five §33 logical runs against
+`experiments/genesis-1/expected/` on every pull request so that Genesis-Live
+can never change a scientific hash unnoticed. See
+[Genesis-Live](docs/GENESIS_LIVE.md) for the identities, the epoch model, the
+recorded-input rules and the honesty contract.
+
 See [Universe Lab](docs/UNIVERSE_LAB.md) for the scientific boundary, evidence
 model, commands, and current logical-v1.1 limitations. See
 [Lab deployment](docs/LAB_DEPLOYMENT.md) for the hardened Docker/Traefik stand.
@@ -287,7 +390,20 @@ import {
   CognitiveScheduler,
   ContinuousMetaAgentController,
 } from "agent-native-universe/autonomous";
+
+import {
+  LAB_EXPERIMENT_IDS,
+  LAB_LIVE_ENGINE_VERSION,
+  createLiveEpochManifest,
+} from "agent-native-universe/lab";
 ```
+
+`PersistentResourceEconomy`, `MeteredCognitiveLoop` and `CognitiveScheduler`
+(`src/v2/persistent-market.ts`, `src/v2/cognitive-loop.ts`) are **quarantined**:
+they remain exported and tested, but they are not a recommended path, and the
+Genesis-Live code under `src/lab/live/` is forbidden by CI from importing
+`src/v2/*`, `src/runtime/*` or `src/core/*` runtime code. The reasoning and the
+pending owner decision are in [Roadmap amendments](docs/ROADMAP_AMENDMENTS.md).
 
 ## Runtime laws, not prompt requests
 
@@ -326,6 +442,8 @@ docs/           architecture and operating semantics
 - [Network BFT](docs/NETWORK_BFT.md)
 - [Autonomous encrypted mesh](docs/AUTONOMOUS_MESH.md)
 - [ANU Observer](docs/OBSERVER.md)
+- [Genesis-Live](docs/GENESIS_LIVE.md)
+- [Roadmap amendments](docs/ROADMAP_AMENDMENTS.md)
 - [Security policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)
 

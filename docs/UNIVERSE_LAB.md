@@ -114,9 +114,18 @@ Genesis completion additionally compares replayed and live state hashes.
 Immutable artifacts refuse conflicting replacement. An incomplete stream is
 resumed only when it ends at a verified `tick.completed` boundary and its latest
 checkpoint matches independently replayed world state, event-chain tail, task
-generator state, and per-agent neutral-policy RNG streams. Mid-tick evidence,
-legacy checkpoints without runtime state, and mismatches remain preserved for
-diagnosis and fail closed instead of being truncated or rewritten.
+generator state, and the policy's own RNG streams — the manifest-bound neutral
+policy's directly, or a cognitive cohort's through the same streams via its
+neutral fallback (`CohortPolicy.checkpoint()`/`restore()` delegate to it, since
+the model's own answer is never regenerated and has nothing to checkpoint).
+Resume also independently replays the event stream from genesis to rebuild the
+evaluator's oracle map for every task still open at the checkpoint boundary
+before the resumed universe runs its first tick — oracles are never read back
+from a checkpoint file, only ever recomputed in memory, so they never leak into
+an artifact the observer could serve. Mid-tick evidence, legacy checkpoints
+without runtime state, checkpoints of a policy with no checkpointable RNG state
+(a fixed-routing baseline), and mismatches remain preserved for diagnosis and
+fail closed instead of being truncated or rewritten.
 
 Authoritative replay requires the stored `config.json`; the config hash, seed,
 experiment, deterministic run ID, and manifest implementation identity must all
@@ -124,6 +133,12 @@ agree. It then regenerates the exact genesis population, pressures, task stream
 and hidden task oracles, neutral-policy observations and decisions, deterministic
 resolution order, evaluator results, rewards, metric schedule, tick/phase state
 machine, and action-payment causality. A terminal `run.completed` is mandatory.
+Every one of the nineteen priced action types is covered: the outcome event of
+a validated decision is regenerated field-for-field, the refusal of an action
+the world could not perform is regenerated word-for-word, and the five priced
+but unimplemented actions (`spawn`, `clone`, `merge`, `reserve`, `trade`) can
+produce no successful outcome at all. The switch is exhaustive at compile time,
+so a new action type cannot ship without its check.
 `--until-tick` changes only the returned projection: replay still validates the
 complete event file so a valid prefix cannot hide a forged suffix.
 
@@ -242,19 +257,63 @@ interpretable; and arm F verification coverage is bounded by the public
 observation window — a tick producing more than 64 submissions evicts the
 overflow before its only verifiable tick.
 
-Baseline runs do not support checkpoint resume — their runtime policy state
-is recorded as `null`, and the world refuses to resume it rather than guess.
-An interrupted arm therefore cannot be continued: delete that arm's run
-directory and rerun the command, which redoes the arm from genesis under the
-same deterministic identity. Resuming interrupted *neutral* runs currently has
-a known engine defect (the evaluator's oracle map is not rebuilt on restore),
-so prefer restarting interrupted arms of any kind from genesis.
+Fixed-routing baseline runs (arms D, E and F) do not support checkpoint
+resume — their policies have no RNG state to checkpoint (routing is a fixed
+table, not a draw), so their runtime policy state is recorded as `null` and
+the world refuses to resume it rather than guess. An interrupted run of one of
+those arms therefore cannot be continued: delete that arm's run directory and
+rerun the command, which redoes the arm from genesis under the same
+deterministic identity. Arms A and C (the manifest-bound neutral policy) and
+any cognitive cohort resume soundly: `CohortPolicy.checkpoint()`/`restore()`
+delegate to the neutral policy that backs its fallback decisions, and on
+resume the evaluator's oracle map is independently rebuilt in memory from a
+replay of the event stream — rerunning the identical command continues an
+interrupted neutral or cognitive run from its last durable checkpoint instead
+of redoing it.
 
 Recorded readouts — including the 600-tick crisis run in which the
 fixed-roles arm collapses under the ×4 load spike, and the five-seed series
 that validates the collapse arithmetic quantitatively — live in
 [`experiments/genesis-1/BASELINES.md`](../experiments/genesis-1/BASELINES.md),
 together with the analysis scripts that produced the tables.
+
+### Flight branches and deadlines
+
+The [flight-fork study](../experiments/flight-fork/README.md) uses
+`taskStream.flight` with identical initial offsets and motion tables
+for all three agents. The reader scores the straight course. A bird and
+a drone specialist can return their own minimum separations after a paid
+request or on seeing the shared frame. Each assessment incurs a reason
+and a store action. The coordinator submits its selected option through
+the ordinary claim, execute and submit pipeline. The engine expires late
+tasks and the verifier checks all paid stores against deterministic decisions.
+
+### Paid sensor queries
+
+The [neighbor-query experiment](../experiments/neighbor-query/README.md)
+uses a finite `taskStream.recognition` panel for `memory_recall` in four-agent
+paired worlds. The configuration binds all templates, masks and source
+labels. Only the masked cue and ownership map are exposed to the reader.
+A delivered request gives one peer a local measurement, and its paid reply
+becomes visible to the reader on the following tick. Three manifest-bound
+policies implement independent, targeted and random decisions. Standard
+Genesis logs, physical costs, protocol replay and evidence checks apply.
+
+The [message-budget experiment](../experiments/message-budget/README.md)
+binds a total send cap per library to each new policy identity. The reader
+reserves a request and its reply together. An unanswered task that misses
+its due tick expires. Only these policies support the two-tick recognition
+schedule. The original three-tick policies replay unchanged.
+
+### Matched scheduling with partial visibility
+
+The [visibility experiment](../experiments/genesis-1/VISIBILITY.md) uses
+six new manifest-bound policies on paired-v2. Four initial witnesses or
+the whole roster receive each task. The same projection governs the live
+scheduler and the protocol verifier. Policies use paid point-to-point sends
+on a common mesh. The experiment compares peer forwarding, direct claims and
+dispatch by a worker that only assigns reported tasks. The earlier A, D and
+E policies remain available with their original semantics.
 
 ## Commands
 

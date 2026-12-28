@@ -1,4 +1,5 @@
 import { constants } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   createLabEvent,
@@ -28,6 +29,7 @@ export class LabEventRecorder {
   #lastSeq: number;
   #lastTick: number;
   #tail: Promise<void> = Promise.resolve();
+  #session: FileHandle | undefined;
 
   private constructor(
     path: string,
@@ -114,6 +116,37 @@ export class LabEventRecorder {
     return structuredClone(this.#recorded);
   }
 
+  /**
+   * Keep the original fd across the many sends of a scheduling run. No
+   * path is followed by an append. Refuse a replacement before returning
+   * to the checkpoint/replay boundary. The caller holds the writer lease.
+   */
+  async withAppendSession<T>(operation: () => Promise<T>): Promise<T> {
+    const handle = await openRegularFileNoFollow(this.path, constants.O_WRONLY | constants.O_APPEND);
+    try {
+      if (this.#session) throw new Error("Concurrent append session");
+      this.#session = handle;
+      try {
+        const result = await operation();
+        await this.#tail;
+        await handle.sync();
+        const current = await openRegularFileNoFollow(this.path, constants.O_RDONLY);
+        try {
+          const a = await handle.stat({ bigint: true });
+          const b = await current.stat({ bigint: true });
+          if (a.dev !== b.dev || a.ino !== b.ino) throw new Error("Event log replaced during append");
+        } finally {
+          await current.close();
+        }
+        return result;
+      } finally {
+        this.#session = undefined;
+      }
+    } finally {
+      await handle.close();
+    }
+  }
+
   async flush(): Promise<void> {
     await this.#tail;
     await ensureNoSymlinkDirectoryHierarchy(dirname(this.path));
@@ -145,15 +178,16 @@ export class LabEventRecorder {
     if (Buffer.byteLength(serialized, "utf8") > MAX_LAB_EVENT_BYTES) {
       throw new Error(`Event ${event.seq} exceeds the ${MAX_LAB_EVENT_BYTES}-byte limit`);
     }
-    await ensureNoSymlinkDirectoryHierarchy(dirname(this.path));
-    const handle = await openRegularFileNoFollow(
-      this.path,
-      constants.O_WRONLY | constants.O_APPEND,
-    );
-    try {
-      await handle.writeFile(`${serialized}\n`, "utf8");
-    } finally {
-      await handle.close();
+    if (this.#session) {
+      await this.#session.writeFile(`${serialized}\n`, "utf8");
+    } else {
+      await ensureNoSymlinkDirectoryHierarchy(dirname(this.path));
+      const handle = await openRegularFileNoFollow(this.path, constants.O_WRONLY | constants.O_APPEND);
+      try {
+        await handle.writeFile(`${serialized}\n`, "utf8");
+      } finally {
+        await handle.close();
+      }
     }
     this.#recorded?.push(event);
     this.#lastSeq = verification.lastSeq;

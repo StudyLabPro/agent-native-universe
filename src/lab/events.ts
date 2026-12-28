@@ -12,10 +12,12 @@ import {
 
 const EVENT_TYPES = new Set<LabEventType>([
   "run.started", "agent.created", "agent.retired", "task.created", "task.claimed", "task.submitted",
-  "task.evaluated", "task.expired", "submission.verified", "link.created", "link.removed", "link.used",
+  "task.evaluated", "corroboration.settled", "task.expired", "submission.verified", "link.created", "link.removed", "link.used",
   "resource.spent", "resource.transferred", "memory.stored", "memory.retrieved", "message.sent",
   "message.delivered", "capability.published",
-  "capability.used", "agent.learning.updated", "cognition.recorded", "pressure.applied", "violation.recorded", "metrics.recorded",
+  "capability.used", "agent.learning.updated", "cognition.recorded", "verdict.recorded",
+  "task.archived", "submission.archived", "message.archived",
+  "pressure.applied", "violation.recorded", "metrics.recorded",
   "tick.completed", "run.completed",
 ]);
 

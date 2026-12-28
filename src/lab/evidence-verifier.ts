@@ -1,4 +1,5 @@
 import type { EvidenceStore } from "./artifacts.js";
+import { pairedExposure } from "./randomization.js";
 import { hashValue } from "./canonical.js";
 import { withEvidenceVerificationSnapshotInternal } from "./evidence-verification-snapshot.js";
 import type { ReplayResult } from "./replay.js";
@@ -52,6 +53,7 @@ export async function verifyCompletedRunEvidence(
       finalStateHash: replay.stateHash,
       finalEventHash: replay.finalEventHash,
       latestMetrics: structuredClone(latestMetrics),
+      ...pairedExposure(config, replay.state),
     };
     const storedSummary = await snapshot.readSummary(manifest);
     if (hashValue(storedSummary) !== hashValue(verifiedSummary)) {

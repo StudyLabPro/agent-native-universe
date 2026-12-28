@@ -1,23 +1,19 @@
-# §33 control arms — readouts on the default seed
+# Legacy v1 control arms on the default seed
 
-The first readouts of the `baselines` command, recorded because both produced
-findings the plan's hypothesis (§0) has to answer to. Every number below comes
-from hash-chained evidence that `replay` verifies end to end; both runs are
-byte-reproducible from a clean checkout.
-
-The comparison pins one task realization for every arm
-(`taskStream.realizationSeed`, set by the command to the base seed), so all
-five arms face byte-identical tasks and oracles and metric gaps are
-attributable to the architecture, not to per-arm task luck.
+> Historical readout. All arms drew from the same task stream but agent
+> withdrawals and action priorities depended on the run ID. Task admission
+> also depends on available backlog capacity. The estimates and interpretations
+> below cannot isolate policy effects. See [paired v2](PAIRED.md) for matched
+> worlds with explicit admission checks.
 
 ## Running it
 
 ```bash
 npm run build
 # Readout 1 — before any pressure regime bites
-node dist/lab/runner.js baselines --data-dir ./runs --ticks 200 --arms A,C,D,E,F
+node dist/lab/runner.js baselines --design legacy-v1 --data-dir ./runs --ticks 200 --arms A,C,D,E,F
 # Readout 2 — the full crisis program
-node dist/lab/runner.js baselines --data-dir ./runs --ticks 600 --arms A,C,D,E,F
+node dist/lab/runner.js baselines --design legacy-v1 --data-dir ./runs --ticks 600 --arms A,C,D,E,F
 # Windowed slices of readout 2, straight from the evidence
 node experiments/genesis-1/crisis-windows.mjs \
   ./runs/genesis-1/baselines/<comparison-id>/comparison.json

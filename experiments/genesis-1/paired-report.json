@@ -1,0 +1,1052 @@
+{
+  "design": "paired-v2",
+  "engineVersion": "genesis-paired-v2.0.0",
+  "unit": "world seed",
+  "seeds": [
+    "genesis-1-default",
+    "genesis-1-s02",
+    "genesis-1-s03",
+    "genesis-1-s04",
+    "genesis-1-s05"
+  ],
+  "ticks": 600,
+  "agents": 16,
+  "loadWindow": [
+    401,
+    575
+  ],
+  "estimates": {
+    "A": {
+      "successPct": 96.92435577722361,
+      "loadSuccessPct": 98.05714285714286,
+      "p95TicksBySeed": [
+        11,
+        10,
+        9,
+        13,
+        13
+      ],
+      "expiriesBySeed": [
+        16,
+        11,
+        0,
+        19,
+        23
+      ]
+    },
+    "C": {
+      "successPct": 97.38985868661678,
+      "loadSuccessPct": 98.82857142857142,
+      "p95TicksBySeed": [
+        10,
+        10,
+        11,
+        12,
+        13
+      ],
+      "expiriesBySeed": [
+        3,
+        2,
+        3,
+        15,
+        19
+      ]
+    },
+    "D": {
+      "successPct": 96.9077306733167,
+      "loadSuccessPct": 98.02857142857142,
+      "p95TicksBySeed": [
+        10,
+        13,
+        14,
+        10,
+        11
+      ],
+      "expiriesBySeed": [
+        17,
+        20,
+        22,
+        10,
+        2
+      ]
+    },
+    "E": {
+      "successPct": 97.58935993349958,
+      "loadSuccessPct": 100,
+      "p95TicksBySeed": [
+        14,
+        14,
+        14,
+        14,
+        14
+      ],
+      "expiriesBySeed": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "F": {
+      "successPct": 81.92851205320034,
+      "loadSuccessPct": 81.31428571428573,
+      "p95TicksBySeed": [
+        25,
+        25,
+        25,
+        24,
+        25
+      ],
+      "expiriesBySeed": [
+        108,
+        109,
+        108,
+        216,
+        108
+      ]
+    }
+  },
+  "AminusD": {
+    "differences": [
+      4,
+      4,
+      25,
+      -6,
+      -26
+    ],
+    "denominator": 1203,
+    "wins": 3,
+    "losses": 2,
+    "ties": 0,
+    "meanDifferencePP": 0.01662510390689942,
+    "resamples": 3125,
+    "percentile95PP": [
+      -1.1637572734829593,
+      1.2136325852036576
+    ],
+    "twoSidedSignP": 1
+  },
+  "loadAminusD": {
+    "differences": [
+      0,
+      10,
+      22,
+      -9,
+      -22
+    ],
+    "denominator": 700,
+    "wins": 2,
+    "losses": 2,
+    "ties": 1,
+    "meanDifferencePP": 0.02857142857142857,
+    "resamples": 3125,
+    "percentile95PP": [
+      -1.8571428571428572,
+      1.8857142857142857
+    ],
+    "twoSidedSignP": 1
+  },
+  "rows": [
+    {
+      "seed": "genesis-1-default",
+      "arm": "A",
+      "runId": "run-10ca77a69a51686c2e10c2186770ac8b",
+      "universeId": "U0001",
+      "configHash": "8e1cbe196926cb8259c11bf819d23f0e378535f6610cf959180400ce29fbb2fd",
+      "commitment": "sha256:bd8a1612d9f90b05e9eb7049fc4dac4c454ea8820185fd6ab566c02aa9b07ce5",
+      "finalEventHash": "8788efe3a6841ab2cd4c3d01dd1930db344385caa8e14df27c27139d66df1d39",
+      "finalStateHash": "e5a869f5eb27df71d413f29c66b6e5314d75d81b2826d26b1d73762a4634cc70",
+      "events": 12183,
+      "exposure": {
+        "tasksHash": "99f6198ff63e3b1dff268099b0b642f36b78ca74dfc60c2fc02fd2ea9f3fe6b1",
+        "retired": [
+          {
+            "id": "N0001",
+            "tick": 300
+          },
+          {
+            "id": "N0007",
+            "tick": 300
+          },
+          {
+            "id": "N0012",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1169,
+      "expired": 16,
+      "pending": 18,
+      "loadCreated": 700,
+      "loadAccepted": 684,
+      "p95Ticks": 11,
+      "creditsPerAcceptedTaskPpm": 10569717
+    },
+    {
+      "seed": "genesis-1-default",
+      "arm": "C",
+      "runId": "run-45bce9224bad3303a5156eb106ab1c04",
+      "universeId": "U0002",
+      "configHash": "9e2ffa0b8f8f45be2dbe8af3af578cedc8ad9975e8a0dd5ceb5392ef2dd29943",
+      "commitment": "sha256:2d49ca407155a262e3812b1abd305c1590396676f78e495d3a7b0472d59f9e06",
+      "finalEventHash": "f4882ffdc434db6ea92488501e0bb4fbc726432f107ea49abb149e6777e78409",
+      "finalStateHash": "efcf55ece04c80abb2d9c915d7b9188b3fdb5b6c2d693a2588503ba1bbfb9403",
+      "events": 12200,
+      "exposure": {
+        "tasksHash": "99f6198ff63e3b1dff268099b0b642f36b78ca74dfc60c2fc02fd2ea9f3fe6b1",
+        "retired": [
+          {
+            "id": "N0001",
+            "tick": 300
+          },
+          {
+            "id": "N0007",
+            "tick": 300
+          },
+          {
+            "id": "N0012",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1186,
+      "expired": 3,
+      "pending": 14,
+      "loadCreated": 700,
+      "loadAccepted": 697,
+      "p95Ticks": 10,
+      "creditsPerAcceptedTaskPpm": 0
+    },
+    {
+      "seed": "genesis-1-default",
+      "arm": "D",
+      "runId": "run-6b08d8fe96baa8e427338e13aba0840f",
+      "universeId": "U0003",
+      "configHash": "8e1cbe196926cb8259c11bf819d23f0e378535f6610cf959180400ce29fbb2fd",
+      "commitment": "sha256:d16a0f1505aa633f038c5c3cc654eba434a030e127ebfd7033cfe1cdff801986",
+      "finalEventHash": "b6b37cad2ad4c6faaa2a633433486417f954fd4ecdfaff62775f48d916400f41",
+      "finalStateHash": "d01424c3aafe5fec79e239fc63c165b8621dc03e655debca28cbc71572b29c8c",
+      "events": 11650,
+      "exposure": {
+        "tasksHash": "99f6198ff63e3b1dff268099b0b642f36b78ca74dfc60c2fc02fd2ea9f3fe6b1",
+        "retired": [
+          {
+            "id": "N0001",
+            "tick": 300
+          },
+          {
+            "id": "N0007",
+            "tick": 300
+          },
+          {
+            "id": "N0012",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1165,
+      "expired": 17,
+      "pending": 21,
+      "loadCreated": 700,
+      "loadAccepted": 684,
+      "p95Ticks": 10,
+      "creditsPerAcceptedTaskPpm": 10327896
+    },
+    {
+      "seed": "genesis-1-default",
+      "arm": "E",
+      "runId": "run-f4314f078c1d7b5323fd9b24bcf06b5c",
+      "universeId": "U0004",
+      "configHash": "8e1cbe196926cb8259c11bf819d23f0e378535f6610cf959180400ce29fbb2fd",
+      "commitment": "sha256:609cc0b17b20c2d2f3a376080dd3c75e8fe91305963912330e4ef1f364bd26fd",
+      "finalEventHash": "112e69f05ce5955c930fc11b6bf6e31b9047658bef2accdd9596573d231749e2",
+      "finalStateHash": "fd245bb1050b9fecb07995d747a80b351115221e7b6b9977f9849db8827b6f67",
+      "events": 11264,
+      "exposure": {
+        "tasksHash": "99f6198ff63e3b1dff268099b0b642f36b78ca74dfc60c2fc02fd2ea9f3fe6b1",
+        "retired": [
+          {
+            "id": "N0001",
+            "tick": 300
+          },
+          {
+            "id": "N0007",
+            "tick": 300
+          },
+          {
+            "id": "N0012",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1174,
+      "expired": 0,
+      "pending": 29,
+      "loadCreated": 700,
+      "loadAccepted": 700,
+      "p95Ticks": 14,
+      "creditsPerAcceptedTaskPpm": 9631175
+    },
+    {
+      "seed": "genesis-1-default",
+      "arm": "F",
+      "runId": "run-5c964ceaee54e038617d8fa5583542de",
+      "universeId": "U0005",
+      "configHash": "8e1cbe196926cb8259c11bf819d23f0e378535f6610cf959180400ce29fbb2fd",
+      "commitment": "sha256:f433f17c12523298c791dc0e01193945bd7db6e39b35e90025802477a3815713",
+      "finalEventHash": "a470df3e8683414b77b86e214a579d34154d6ef55843f6a292d3206c90b71128",
+      "finalStateHash": "031c87f0f9da38f8ce4ba7a202f5ce9643cb9263d9ec34ee1ecf9a89fdf4790d",
+      "events": 12036,
+      "exposure": {
+        "tasksHash": "99f6198ff63e3b1dff268099b0b642f36b78ca74dfc60c2fc02fd2ea9f3fe6b1",
+        "retired": [
+          {
+            "id": "N0001",
+            "tick": 300
+          },
+          {
+            "id": "N0007",
+            "tick": 300
+          },
+          {
+            "id": "N0012",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1009,
+      "expired": 108,
+      "pending": 86,
+      "loadCreated": 700,
+      "loadAccepted": 591,
+      "p95Ticks": 25,
+      "creditsPerAcceptedTaskPpm": 13176412
+    },
+    {
+      "seed": "genesis-1-s02",
+      "arm": "A",
+      "runId": "run-29b10cf458f1337bf49b27a8b050dec1",
+      "universeId": "U0001",
+      "configHash": "9db7c6c6025a306cfeee2a0e63ba19cdd26e4203629fb36b6def55070e7e4cc6",
+      "commitment": "sha256:24077fd37bb5639c74bc10566277da3a5a008c29b1f9b484a7e38c7f50f855d2",
+      "finalEventHash": "31a8765970674524b69e92bece8e36212d14a010d57d882f7a7b545940ba2110",
+      "finalStateHash": "3342aedb53a03bd79938ac97e65995490aa637f7911167cae909556ce5fa8299",
+      "events": 12205,
+      "exposure": {
+        "tasksHash": "11405744b58de6baa92249eca34f76a31074241e919ea6241a0b90dc9bbf3f95",
+        "retired": [
+          {
+            "id": "N0004",
+            "tick": 300
+          },
+          {
+            "id": "N0009",
+            "tick": 300
+          },
+          {
+            "id": "N0014",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1168,
+      "expired": 11,
+      "pending": 24,
+      "loadCreated": 700,
+      "loadAccepted": 690,
+      "p95Ticks": 10,
+      "creditsPerAcceptedTaskPpm": 10628424
+    },
+    {
+      "seed": "genesis-1-s02",
+      "arm": "C",
+      "runId": "run-01ba3626c66ceed9f802caafcf27fb6b",
+      "universeId": "U0002",
+      "configHash": "105146b96c83b454d9751d5da23c1c5119de25b83832e1788eab406845f44706",
+      "commitment": "sha256:2b05f285ec0a29935edf1a7430645cee9fdda72fe5f1cd42bab577b8577d755c",
+      "finalEventHash": "d0bfcf0cebe84468846a31bcbc1c0af241f2a08835ffb06bbf6355f14cb7ab2e",
+      "finalStateHash": "ee65a786c7c40df2462f98f25e084f3ffa4ea9e7adb62bc756438e829292a129",
+      "events": 12313,
+      "exposure": {
+        "tasksHash": "11405744b58de6baa92249eca34f76a31074241e919ea6241a0b90dc9bbf3f95",
+        "retired": [
+          {
+            "id": "N0004",
+            "tick": 300
+          },
+          {
+            "id": "N0009",
+            "tick": 300
+          },
+          {
+            "id": "N0014",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1185,
+      "expired": 2,
+      "pending": 16,
+      "loadCreated": 700,
+      "loadAccepted": 698,
+      "p95Ticks": 10,
+      "creditsPerAcceptedTaskPpm": 0
+    },
+    {
+      "seed": "genesis-1-s02",
+      "arm": "D",
+      "runId": "run-2364d5c5dea2f5baa55bc5d61b5ded77",
+      "universeId": "U0003",
+      "configHash": "9db7c6c6025a306cfeee2a0e63ba19cdd26e4203629fb36b6def55070e7e4cc6",
+      "commitment": "sha256:f013f1ea996197dce98980f6c988272109e57dfb307063b32633ac6e298c471b",
+      "finalEventHash": "a652358aa4d4e3106bf3fe49d492d051e662be792960071a4d8f189b6c7e62a0",
+      "finalStateHash": "2fd01bacc9f465c3d485dab5db5f10c5a8229695241f276b9bbde23e82922c02",
+      "events": 11679,
+      "exposure": {
+        "tasksHash": "11405744b58de6baa92249eca34f76a31074241e919ea6241a0b90dc9bbf3f95",
+        "retired": [
+          {
+            "id": "N0004",
+            "tick": 300
+          },
+          {
+            "id": "N0009",
+            "tick": 300
+          },
+          {
+            "id": "N0014",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1164,
+      "expired": 20,
+      "pending": 19,
+      "loadCreated": 700,
+      "loadAccepted": 680,
+      "p95Ticks": 13,
+      "creditsPerAcceptedTaskPpm": 10377147
+    },
+    {
+      "seed": "genesis-1-s02",
+      "arm": "E",
+      "runId": "run-29d47f2b3d17e8a62ecace2fa71876e4",
+      "universeId": "U0004",
+      "configHash": "9db7c6c6025a306cfeee2a0e63ba19cdd26e4203629fb36b6def55070e7e4cc6",
+      "commitment": "sha256:a5ac39b56e074bcd21d2c1162d67cfd4988eeda952ea0063049b721833875df2",
+      "finalEventHash": "ea3a7537c89b3ed07765c6870834ae30dcb4ac420b0fb8d54ced1e531f7d1e8b",
+      "finalStateHash": "53b0eb209d451757229587912467c9166207dbb482f9ea8f3241cc0a70b03890",
+      "events": 11264,
+      "exposure": {
+        "tasksHash": "11405744b58de6baa92249eca34f76a31074241e919ea6241a0b90dc9bbf3f95",
+        "retired": [
+          {
+            "id": "N0004",
+            "tick": 300
+          },
+          {
+            "id": "N0009",
+            "tick": 300
+          },
+          {
+            "id": "N0014",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1174,
+      "expired": 0,
+      "pending": 29,
+      "loadCreated": 700,
+      "loadAccepted": 700,
+      "p95Ticks": 14,
+      "creditsPerAcceptedTaskPpm": 9631175
+    },
+    {
+      "seed": "genesis-1-s02",
+      "arm": "F",
+      "runId": "run-4ea91f2b66f9602ed0b795fc0da71dc8",
+      "universeId": "U0005",
+      "configHash": "9db7c6c6025a306cfeee2a0e63ba19cdd26e4203629fb36b6def55070e7e4cc6",
+      "commitment": "sha256:c88d5873635c85a9fcbde04dc4d56a367863763f8470fe097fdec82cb4b64691",
+      "finalEventHash": "36218203c6a2ff11b9ef047715e098007bdf5b7c9a16fa6bf46b3e69423383f1",
+      "finalStateHash": "2134372a7003562d58f316b5547e98b5872ec5efa392e7feb582326082fbce24",
+      "events": 12033,
+      "exposure": {
+        "tasksHash": "11405744b58de6baa92249eca34f76a31074241e919ea6241a0b90dc9bbf3f95",
+        "retired": [
+          {
+            "id": "N0004",
+            "tick": 300
+          },
+          {
+            "id": "N0009",
+            "tick": 300
+          },
+          {
+            "id": "N0014",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1008,
+      "expired": 109,
+      "pending": 86,
+      "loadCreated": 700,
+      "loadAccepted": 591,
+      "p95Ticks": 25,
+      "creditsPerAcceptedTaskPpm": 13185515
+    },
+    {
+      "seed": "genesis-1-s03",
+      "arm": "A",
+      "runId": "run-cb31fa4128e3dd9e2ad97323701cbffa",
+      "universeId": "U0001",
+      "configHash": "8db1026337949e6248005069bb366b34c5588ffc0bbd691e143febcddb162102",
+      "commitment": "sha256:d8dc98d35d6a95d4856ff9db1f6201cf60d2acea97ecde73fb45697cfdc05220",
+      "finalEventHash": "f026cb0738d92acc0f287fa31e04387fb65bbaa7ebd72005e754f8d71b15401a",
+      "finalStateHash": "0f60d96a20295404196139a3cadf7166cf1ff9d1157ac11d45b5c0c403d13324",
+      "events": 12224,
+      "exposure": {
+        "tasksHash": "506529b2d5d6395ae834deefae0c92e87bc0cf640622d212c9bb70ea5035c749",
+        "retired": [
+          {
+            "id": "N0002",
+            "tick": 300
+          },
+          {
+            "id": "N0007",
+            "tick": 300
+          },
+          {
+            "id": "N0008",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1181,
+      "expired": 0,
+      "pending": 22,
+      "loadCreated": 700,
+      "loadAccepted": 700,
+      "p95Ticks": 9,
+      "creditsPerAcceptedTaskPpm": 10560541
+    },
+    {
+      "seed": "genesis-1-s03",
+      "arm": "C",
+      "runId": "run-173b48a9150b8242b332a886b15b2922",
+      "universeId": "U0002",
+      "configHash": "21c0048ae9c63951e95fcf3bf37b934d3a79263c37fb5edab58abe775b71dafd",
+      "commitment": "sha256:1a3e5db6b1ad0c4bb4db101324390241d694f55ddaa6264bab867e9c7e7f7059",
+      "finalEventHash": "629356c108586e5459180a5ab790a2f399575482f35efe41d89def5611c332ff",
+      "finalStateHash": "22a5e3a502b6787b5a956a5376f955e75f7ec934c82d23b9fcd31a2d2ae7d318",
+      "events": 12256,
+      "exposure": {
+        "tasksHash": "506529b2d5d6395ae834deefae0c92e87bc0cf640622d212c9bb70ea5035c749",
+        "retired": [
+          {
+            "id": "N0002",
+            "tick": 300
+          },
+          {
+            "id": "N0007",
+            "tick": 300
+          },
+          {
+            "id": "N0008",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1177,
+      "expired": 3,
+      "pending": 23,
+      "loadCreated": 700,
+      "loadAccepted": 697,
+      "p95Ticks": 11,
+      "creditsPerAcceptedTaskPpm": 0
+    },
+    {
+      "seed": "genesis-1-s03",
+      "arm": "D",
+      "runId": "run-b21efd1a4e37def7d8cbfeefd85e29c0",
+      "universeId": "U0003",
+      "configHash": "8db1026337949e6248005069bb366b34c5588ffc0bbd691e143febcddb162102",
+      "commitment": "sha256:4d852ea787a5f8ead4be2156984a0b7f66cb8644487efa2712cbd62eec77133e",
+      "finalEventHash": "554be12b370062a849c9923b9f1367b5effcc9550036e0a63b66cbb01d284287",
+      "finalStateHash": "c776920391a26df5d6eea76d724fa254933dfc5abde88e0b79d57981ffae6aa7",
+      "events": 11653,
+      "exposure": {
+        "tasksHash": "506529b2d5d6395ae834deefae0c92e87bc0cf640622d212c9bb70ea5035c749",
+        "retired": [
+          {
+            "id": "N0002",
+            "tick": 300
+          },
+          {
+            "id": "N0007",
+            "tick": 300
+          },
+          {
+            "id": "N0008",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1156,
+      "expired": 22,
+      "pending": 25,
+      "loadCreated": 700,
+      "loadAccepted": 678,
+      "p95Ticks": 14,
+      "creditsPerAcceptedTaskPpm": 10446366
+    },
+    {
+      "seed": "genesis-1-s03",
+      "arm": "E",
+      "runId": "run-00e8eabc46d0d3dc2e6cca531d1c7dec",
+      "universeId": "U0004",
+      "configHash": "8db1026337949e6248005069bb366b34c5588ffc0bbd691e143febcddb162102",
+      "commitment": "sha256:47830eb5c07024717ad5ebd1f6984cd95ea7b5a4298ccfcb72b1094726aabe3c",
+      "finalEventHash": "24623fe37d4afe7e6a64ccfd0d307e524a4294aa3f24cdb2618fe58ac0b9caaa",
+      "finalStateHash": "08f083867a59540e2145ed114a31eea276dc568dd80f631345ddf680a64c96ad",
+      "events": 11264,
+      "exposure": {
+        "tasksHash": "506529b2d5d6395ae834deefae0c92e87bc0cf640622d212c9bb70ea5035c749",
+        "retired": [
+          {
+            "id": "N0002",
+            "tick": 300
+          },
+          {
+            "id": "N0007",
+            "tick": 300
+          },
+          {
+            "id": "N0008",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1174,
+      "expired": 0,
+      "pending": 29,
+      "loadCreated": 700,
+      "loadAccepted": 700,
+      "p95Ticks": 14,
+      "creditsPerAcceptedTaskPpm": 9631175
+    },
+    {
+      "seed": "genesis-1-s03",
+      "arm": "F",
+      "runId": "run-34741021cccc7901f437bc2ecc9bbb93",
+      "universeId": "U0005",
+      "configHash": "8db1026337949e6248005069bb366b34c5588ffc0bbd691e143febcddb162102",
+      "commitment": "sha256:7bd3338f002cdebd526af4a14ec82d4dd4f31021fd1742ff025996e8dedeb32f",
+      "finalEventHash": "b3c210c9ff843ba5c463cf081c38008c31da1e10fda1b31f742c9eb11ed5cba8",
+      "finalStateHash": "4c75985d65643a71a860d44331d5a4aee3d65d78215abbedfaa0242e24def2a0",
+      "events": 12068,
+      "exposure": {
+        "tasksHash": "506529b2d5d6395ae834deefae0c92e87bc0cf640622d212c9bb70ea5035c749",
+        "retired": [
+          {
+            "id": "N0002",
+            "tick": 300
+          },
+          {
+            "id": "N0007",
+            "tick": 300
+          },
+          {
+            "id": "N0008",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1009,
+      "expired": 108,
+      "pending": 86,
+      "loadCreated": 700,
+      "loadAccepted": 591,
+      "p95Ticks": 25,
+      "creditsPerAcceptedTaskPpm": 13239841
+    },
+    {
+      "seed": "genesis-1-s04",
+      "arm": "A",
+      "runId": "run-b2aa16b2d94139ebfb218a2dd87ff361",
+      "universeId": "U0001",
+      "configHash": "13e07c7465a69ea793fece580531e7ae58350e843f9fddcd50246203864371b4",
+      "commitment": "sha256:15627bb2fdcb281d36845d67af6b60803665bf8ebccb7d70abffb7fc1c17f15e",
+      "finalEventHash": "b17ee6a041251e69a98dbe24cdbcc7b9ab799c79e1b9ae636b75934d7e943dba",
+      "finalStateHash": "13e3e12b15c717383c80afa75ae143b10d63d491054a794b69fa480b677900be",
+      "events": 12162,
+      "exposure": {
+        "tasksHash": "e6a81f09d1f014067a0e5e66aa59d1222d9ed5ae61ad4a3e7ac0c51475cb92c9",
+        "retired": [
+          {
+            "id": "N0002",
+            "tick": 300
+          },
+          {
+            "id": "N0006",
+            "tick": 300
+          },
+          {
+            "id": "N0015",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1159,
+      "expired": 19,
+      "pending": 25,
+      "loadCreated": 700,
+      "loadAccepted": 681,
+      "p95Ticks": 13,
+      "creditsPerAcceptedTaskPpm": 10692838
+    },
+    {
+      "seed": "genesis-1-s04",
+      "arm": "C",
+      "runId": "run-3f79a4187aacb6c51ce3767d29542bce",
+      "universeId": "U0002",
+      "configHash": "29f331e41e81b73f31ea08eb85a947142031a950f5d5f8ee247d755d29854d1e",
+      "commitment": "sha256:dc02622c6b3a4b70d9481246625436d6252381b0ca591ff61aa678cf0d571703",
+      "finalEventHash": "f007396bce315d5656b84d2c2d5c144d2c4b90945191cbb35be7b92c73e1c710",
+      "finalStateHash": "898fc329e328551115bb75473afdd9c1d36a1a370f73e05d3a7866143b6c4fc3",
+      "events": 12213,
+      "exposure": {
+        "tasksHash": "e6a81f09d1f014067a0e5e66aa59d1222d9ed5ae61ad4a3e7ac0c51475cb92c9",
+        "retired": [
+          {
+            "id": "N0002",
+            "tick": 300
+          },
+          {
+            "id": "N0006",
+            "tick": 300
+          },
+          {
+            "id": "N0015",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1160,
+      "expired": 15,
+      "pending": 28,
+      "loadCreated": 700,
+      "loadAccepted": 685,
+      "p95Ticks": 12,
+      "creditsPerAcceptedTaskPpm": 0
+    },
+    {
+      "seed": "genesis-1-s04",
+      "arm": "D",
+      "runId": "run-cf99ea191abe84d163dee11f36dbfa0a",
+      "universeId": "U0003",
+      "configHash": "13e07c7465a69ea793fece580531e7ae58350e843f9fddcd50246203864371b4",
+      "commitment": "sha256:7b5e32ab2528186c8ea7e3051e05f223ad1d4b36a4c6eac3253189c7a7aace72",
+      "finalEventHash": "7b39c0f6efe0da7d076281b9e06c47819e8d04dabe40dbcdf33eef87b7ed5206",
+      "finalStateHash": "5aa9c82a9b0dedf4cc8b8867439f9465c8bcb31ba39240ec25b45d33e5cba125",
+      "events": 11659,
+      "exposure": {
+        "tasksHash": "e6a81f09d1f014067a0e5e66aa59d1222d9ed5ae61ad4a3e7ac0c51475cb92c9",
+        "retired": [
+          {
+            "id": "N0002",
+            "tick": 300
+          },
+          {
+            "id": "N0006",
+            "tick": 300
+          },
+          {
+            "id": "N0015",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1165,
+      "expired": 10,
+      "pending": 28,
+      "loadCreated": 700,
+      "loadAccepted": 690,
+      "p95Ticks": 10,
+      "creditsPerAcceptedTaskPpm": 10348497
+    },
+    {
+      "seed": "genesis-1-s04",
+      "arm": "E",
+      "runId": "run-a8f789867e858751db18c9cd9e7ed9db",
+      "universeId": "U0004",
+      "configHash": "13e07c7465a69ea793fece580531e7ae58350e843f9fddcd50246203864371b4",
+      "commitment": "sha256:fb1b5c473033c9bad5c2f6df4b992c79808d17712ec6ea373a66f9c72fc9fde6",
+      "finalEventHash": "cefbca217f7f627e7ce1006a3429a063b73bc9dff27f8c5988b0dd66bf8ceff7",
+      "finalStateHash": "479835e85e806065b73fc36dfc4c028707b20002f06f40577aa5a96703a94bd9",
+      "events": 11264,
+      "exposure": {
+        "tasksHash": "e6a81f09d1f014067a0e5e66aa59d1222d9ed5ae61ad4a3e7ac0c51475cb92c9",
+        "retired": [
+          {
+            "id": "N0002",
+            "tick": 300
+          },
+          {
+            "id": "N0006",
+            "tick": 300
+          },
+          {
+            "id": "N0015",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1174,
+      "expired": 0,
+      "pending": 29,
+      "loadCreated": 700,
+      "loadAccepted": 700,
+      "p95Ticks": 14,
+      "creditsPerAcceptedTaskPpm": 9631175
+    },
+    {
+      "seed": "genesis-1-s04",
+      "arm": "F",
+      "runId": "run-27a4f1f16ada5df4b8dbf105f7c5144b",
+      "universeId": "U0005",
+      "configHash": "13e07c7465a69ea793fece580531e7ae58350e843f9fddcd50246203864371b4",
+      "commitment": "sha256:3cb5b4a7d5806ded7d49e3a50fb3ceacf1c4e8073c630ed632bd04c05650f77e",
+      "finalEventHash": "1495fb7c4705894b49c6eed32604c3c0519ede8804d2fee24e8d26f19b947a27",
+      "finalStateHash": "0bd85d83258dc9565f32e16141c822c8796e829f99f9d318835ff947d4af4948",
+      "events": 11584,
+      "exposure": {
+        "tasksHash": "e6a81f09d1f014067a0e5e66aa59d1222d9ed5ae61ad4a3e7ac0c51475cb92c9",
+        "retired": [
+          {
+            "id": "N0002",
+            "tick": 300
+          },
+          {
+            "id": "N0006",
+            "tick": 300
+          },
+          {
+            "id": "N0015",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 893,
+      "expired": 216,
+      "pending": 94,
+      "loadCreated": 700,
+      "loadAccepted": 482,
+      "p95Ticks": 24,
+      "creditsPerAcceptedTaskPpm": 14251959
+    },
+    {
+      "seed": "genesis-1-s05",
+      "arm": "A",
+      "runId": "run-f23c73823125dc76d98f57d770d7bf03",
+      "universeId": "U0001",
+      "configHash": "76e08f04bdc156932bd59201fabde6bd777244c424da462e94975703cfa5e330",
+      "commitment": "sha256:c0c3443796d175bf6ad26495706be49dd7e3f49d31a27b2dd4dacffab1e20346",
+      "finalEventHash": "616b8a212ad7440c4223649960d394c7a7c2f3075de793f266398eefa1800ab9",
+      "finalStateHash": "122747ebcaea939b8dfc8c6744705a0d58573d901699e23960207a80fe4a1ef1",
+      "events": 12144,
+      "exposure": {
+        "tasksHash": "00f8810f336ec48d1ebfd50c7191bf220f11b7094a5f2e70bc6928ae7d405a86",
+        "retired": [
+          {
+            "id": "N0005",
+            "tick": 300
+          },
+          {
+            "id": "N0008",
+            "tick": 300
+          },
+          {
+            "id": "N0013",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1153,
+      "expired": 23,
+      "pending": 27,
+      "loadCreated": 700,
+      "loadAccepted": 677,
+      "p95Ticks": 13,
+      "creditsPerAcceptedTaskPpm": 10713790
+    },
+    {
+      "seed": "genesis-1-s05",
+      "arm": "C",
+      "runId": "run-2b240916f9ad802e167a0902465e7023",
+      "universeId": "U0002",
+      "configHash": "14639d0e37cb4de316fe7ecd110b97aa3c0bf8e7ffb35721063b1e0d7228f116",
+      "commitment": "sha256:f20b5370d5dfd030c57d58b8ea11f2b3faf380dd9243e3766216e6b103ed4842",
+      "finalEventHash": "f1bac11419292295938ed48e934d32e2aab2a767e1002d47a4d4383d202a02d4",
+      "finalStateHash": "98ddce2a389f48290d66dde2574c7ff8322de632df2d99e4da9f1260f0d85a92",
+      "events": 12205,
+      "exposure": {
+        "tasksHash": "00f8810f336ec48d1ebfd50c7191bf220f11b7094a5f2e70bc6928ae7d405a86",
+        "retired": [
+          {
+            "id": "N0005",
+            "tick": 300
+          },
+          {
+            "id": "N0008",
+            "tick": 300
+          },
+          {
+            "id": "N0013",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1150,
+      "expired": 19,
+      "pending": 34,
+      "loadCreated": 700,
+      "loadAccepted": 682,
+      "p95Ticks": 13,
+      "creditsPerAcceptedTaskPpm": 0
+    },
+    {
+      "seed": "genesis-1-s05",
+      "arm": "D",
+      "runId": "run-e842c3af39576909d64f3105a08fad49",
+      "universeId": "U0003",
+      "configHash": "76e08f04bdc156932bd59201fabde6bd777244c424da462e94975703cfa5e330",
+      "commitment": "sha256:9ab1d948eb4648faf214b4565e6c1a3372d9f6b845c1d3ec49ea53495c0eaf89",
+      "finalEventHash": "35b5069b32db8e4ce5d80dadbcdf5fde0aa52f592bf53f3399a9cb40fe5f49c6",
+      "finalStateHash": "3fdfbe670228df561494b56e0c85e167c3c49554da92b6d7fc73e52a3a32ad50",
+      "events": 11713,
+      "exposure": {
+        "tasksHash": "00f8810f336ec48d1ebfd50c7191bf220f11b7094a5f2e70bc6928ae7d405a86",
+        "retired": [
+          {
+            "id": "N0005",
+            "tick": 300
+          },
+          {
+            "id": "N0008",
+            "tick": 300
+          },
+          {
+            "id": "N0013",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1179,
+      "expired": 2,
+      "pending": 22,
+      "loadCreated": 700,
+      "loadAccepted": 699,
+      "p95Ticks": 11,
+      "creditsPerAcceptedTaskPpm": 10264631
+    },
+    {
+      "seed": "genesis-1-s05",
+      "arm": "E",
+      "runId": "run-0b70b0f394f53c1ce5d2b9bf30e751b9",
+      "universeId": "U0004",
+      "configHash": "76e08f04bdc156932bd59201fabde6bd777244c424da462e94975703cfa5e330",
+      "commitment": "sha256:56bcd2ba77f935d6a0634dc0c31ee88b686515371508a6350ec854af67619157",
+      "finalEventHash": "e7077f70e2c2d909f63aa9dfe745accfc7a2d62cdcf7812f442710b2818a8896",
+      "finalStateHash": "479a08e74e4adb968f52b04cb173e2fa3b3580c5fdd85357d526e10589d04e32",
+      "events": 11264,
+      "exposure": {
+        "tasksHash": "00f8810f336ec48d1ebfd50c7191bf220f11b7094a5f2e70bc6928ae7d405a86",
+        "retired": [
+          {
+            "id": "N0005",
+            "tick": 300
+          },
+          {
+            "id": "N0008",
+            "tick": 300
+          },
+          {
+            "id": "N0013",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1174,
+      "expired": 0,
+      "pending": 29,
+      "loadCreated": 700,
+      "loadAccepted": 700,
+      "p95Ticks": 14,
+      "creditsPerAcceptedTaskPpm": 9631175
+    },
+    {
+      "seed": "genesis-1-s05",
+      "arm": "F",
+      "runId": "run-bb615703ca7ee93a184aa76fe6cf7e9a",
+      "universeId": "U0005",
+      "configHash": "76e08f04bdc156932bd59201fabde6bd777244c424da462e94975703cfa5e330",
+      "commitment": "sha256:d3be96f87da423cae2d48594fc4da52ab18767170627dc9afba027838bbe6c0f",
+      "finalEventHash": "382cbb38709d6c60ea402d563e33ddc9cf36b6a8b89f4dd48a4c3d4b92066fcf",
+      "finalStateHash": "04360b0739adffcce6d5a8f469a2769a905c6cbd4962e3c9162ffb2be6b5aa6e",
+      "events": 12054,
+      "exposure": {
+        "tasksHash": "00f8810f336ec48d1ebfd50c7191bf220f11b7094a5f2e70bc6928ae7d405a86",
+        "retired": [
+          {
+            "id": "N0005",
+            "tick": 300
+          },
+          {
+            "id": "N0008",
+            "tick": 300
+          },
+          {
+            "id": "N0013",
+            "tick": 300
+          }
+        ]
+      },
+      "created": 1203,
+      "accepted": 1009,
+      "expired": 108,
+      "pending": 86,
+      "loadCreated": 700,
+      "loadAccepted": 591,
+      "p95Ticks": 25,
+      "creditsPerAcceptedTaskPpm": 13212091
+    }
+  ]
+}

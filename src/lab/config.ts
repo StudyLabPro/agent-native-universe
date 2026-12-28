@@ -1,8 +1,16 @@
+import { validateFlight } from "./flight.js";
+import { validateRecognition } from "./recognition.js";
 import { readFile } from "node:fs/promises";
 import {
+  LAB_LIVE_EXPERIMENT_ID,
   LAB_SCHEMA_VERSION,
+  LIVE_THINK_TIERS,
   PPM,
+  isLabExperimentId,
+  type CheckpointRuntimeState,
   type GenesisConfig,
+  type LiveArchiveConfig,
+  type LiveConfig,
   type PrimitiveActionType,
   type ResourceVector,
   type TaskFamily,
@@ -104,7 +112,15 @@ export async function loadGenesisConfig(path?: string): Promise<GenesisConfig> {
 
 export function validateGenesisConfig(config: GenesisConfig): void {
   if (config.schemaVersion !== LAB_SCHEMA_VERSION) throw new Error(`Unsupported lab schema ${config.schemaVersion}`);
-  if (config.experimentId !== "genesis-1") throw new Error(`Unsupported experiment ${config.experimentId}`);
+  if (!isLabExperimentId(config.experimentId)) throw new Error(`Unsupported experiment ${config.experimentId}`);
+  // Live physics exist exactly for genesis-live. A scientific or canary config
+  // carrying them would put live parameters into a genesis-1 configHash.
+  if (config.experimentId === LAB_LIVE_EXPERIMENT_ID) {
+    if (config.live === undefined) throw new Error(`Experiment ${LAB_LIVE_EXPERIMENT_ID} requires a live section`);
+    validateLiveConfig(config.live);
+  } else if (config.live !== undefined) {
+    throw new Error(`Experiment ${config.experimentId} must not carry a live section`);
+  }
   if (!config.seed.trim()) throw new Error("Genesis seed must not be empty");
   positiveInteger(config.ticks, "ticks");
   positiveInteger(config.agents, "agents");
@@ -127,6 +143,14 @@ export function validateGenesisConfig(config: GenesisConfig): void {
       throw new Error("taskStream.realizationSeed must be a non-empty string of at most 128 characters");
     }
   }
+  if (config.randomization !== undefined) {
+    if (config.randomization !== "paired-v2") throw new Error("Unsupported Genesis randomization");
+    if (config.taskStream.realizationSeed === undefined) {
+      throw new Error("paired-v2 requires taskStream.realizationSeed");
+    }
+  }
+  if (config.taskStream.flight !== undefined) validateFlight(config);
+  if (config.taskStream.recognition !== undefined) validateRecognition(config);
   validateResources(config.initialResources, "initialResources");
   validateResources(config.treasuryResources, "treasuryResources");
   validateResources(config.acceptedTaskReward, "acceptedTaskReward");
@@ -138,6 +162,12 @@ export function validateGenesisConfig(config: GenesisConfig): void {
   for (const action of configuredActions) {
     if (!(PRIMITIVE_ACTIONS as readonly string[]).includes(action)) throw new Error(`Unknown action cost ${action}`);
   }
+  // A live universe takes its physics from recorded operator input
+  // (`physics/inbox.jsonl`, phase L3b), never from a config schedule, so an
+  // empty list is the honest default there. Every other experiment still
+  // carries exactly the four logical pressures.
+  const liveExperiment = config.experimentId === LAB_LIVE_EXPERIMENT_ID;
+  if (liveExperiment && config.pressures.length === 0) return assertResourceRanges(config);
   if (config.pressures.length !== PRESSURE_TYPES.size) {
     throw new Error(`pressures must contain exactly ${PRESSURE_TYPES.size} logical pressures`);
   }
@@ -157,11 +187,170 @@ export function validateGenesisConfig(config: GenesisConfig): void {
     if (!configuredPressures.has(type)) throw new Error(`Missing pressure type ${type}`);
   }
 
+  assertResourceRanges(config);
+}
+
+function assertResourceRanges(config: GenesisConfig): void {
   for (const resource of RESOURCE_KINDS) {
     const total = BigInt(config.initialResources[resource]) * BigInt(config.agents)
       + BigInt(config.treasuryResources[resource]);
     if (total > BigInt(Number.MAX_SAFE_INTEGER)) {
       throw new Error(`total ${resource} exceeds the safe-integer range`);
+    }
+  }
+}
+
+const SHA256_HEX = /^[a-f0-9]{64}$/;
+
+const GENESIS_FROM_FIELDS: readonly string[] = [
+  "runId", "engineVersion", "tick", "seq", "eventHash", "stateHash", "runtimeHash",
+  "genesisStateHash", "runtime", "compaction",
+];
+
+/**
+ * The parent's final `CheckpointRuntimeState`, carried in the config so the
+ * child continues the same deterministic streams. Only its shape is checked
+ * here; that it is the parent's own runtime is proven by `runtimeHash` and by
+ * the parent's checkpoint (`src/lab/live/epoch.ts`).
+ */
+function validateInheritedRuntime(runtime: CheckpointRuntimeState): void {
+  if (typeof runtime !== "object" || runtime === null) {
+    throw new Error("live.genesisFrom.runtime must be an object");
+  }
+  const taskStream = runtime.taskStream;
+  if (typeof taskStream !== "object" || taskStream === null) {
+    throw new Error("live.genesisFrom.runtime.taskStream must be an object");
+  }
+  nonNegativeInteger(taskStream.sequence, "live.genesisFrom.runtime.taskStream.sequence");
+  const rng = taskStream.rng;
+  if (typeof rng !== "object" || rng === null || rng.algorithm !== "xoshiro256**") {
+    throw new Error("live.genesisFrom.runtime.taskStream.rng must be a deterministic RNG checkpoint");
+  }
+  if (runtime.policy !== null && (typeof runtime.policy !== "object" || Array.isArray(runtime.policy))) {
+    throw new Error("live.genesisFrom.runtime.policy must be a policy checkpoint or null");
+  }
+  // Phase L3b adds the exhaustion clock, so the grace period is continuous
+  // over the life of the universe instead of restarting every epoch. The
+  // recorded-input sources need no cursor: every record names the absolute
+  // tick it applies on, so the file and the tick decide together.
+  if (runtime.exhaustion !== undefined) {
+    const exhaustion = runtime.exhaustion;
+    if (typeof exhaustion !== "object" || exhaustion === null || !Array.isArray(exhaustion.starving)) {
+      throw new Error("live.genesisFrom.runtime.exhaustion must carry a starving array");
+    }
+    for (const entry of exhaustion.starving) {
+      if (typeof entry !== "object" || entry === null || typeof entry.agentId !== "string") {
+        throw new Error("live.genesisFrom.runtime.exhaustion entries must be {agentId, ticks}");
+      }
+      nonNegativeInteger(entry.ticks, "live.genesisFrom.runtime.exhaustion.ticks");
+    }
+    for (const entry of exhaustion.starving) {
+      for (const key of Object.keys(entry)) {
+        if (!["agentId", "ticks"].includes(key)) {
+          throw new Error(`live.genesisFrom.runtime.exhaustion entry contains unknown field ${key}`);
+        }
+      }
+    }
+    for (const key of Object.keys(exhaustion)) {
+      if (key !== "starving") throw new Error(`live.genesisFrom.runtime.exhaustion contains unknown field ${key}`);
+    }
+  }
+  for (const key of Object.keys(runtime)) {
+    if (!["taskStream", "policy", "exhaustion"].includes(key)) {
+      throw new Error(`live.genesisFrom.runtime contains unknown field ${key}`);
+    }
+  }
+}
+
+/** Archive windows, wherever they appear: the live physics or a compaction rule. */
+function validateLiveArchiveConfig(archive: LiveArchiveConfig, label: string): void {
+  if (typeof archive !== "object" || archive === null) throw new Error(`${label} must be an object`);
+  positiveInteger(archive.taskTicks, `${label}.taskTicks`);
+  positiveInteger(archive.messageTicks, `${label}.messageTicks`);
+  positiveInteger(archive.submissionTicks, `${label}.submissionTicks`);
+  for (const key of Object.keys(archive)) {
+    if (!["taskTicks", "messageTicks", "submissionTicks"].includes(key)) {
+      throw new Error(`${label} contains unknown field ${key}`);
+    }
+  }
+}
+
+export function validateLiveConfig(live: LiveConfig): void {
+  if (typeof live !== "object" || live === null) throw new Error("live must be an object");
+  positiveInteger(live.epochTicks, "live.epochTicks");
+  if (typeof live.tiers !== "object" || live.tiers === null) throw new Error("live.tiers must be an object");
+  for (const tier of LIVE_THINK_TIERS) {
+    const physics = live.tiers[tier];
+    if (typeof physics !== "object" || physics === null) throw new Error(`Missing live tier ${tier}`);
+    positiveInteger(physics.pricePpm, `live.tiers.${tier}.pricePpm`);
+    for (const key of Object.keys(physics)) {
+      if (key !== "pricePpm") throw new Error(`live.tiers.${tier} contains unknown field ${key}`);
+    }
+  }
+  for (const tier of Object.keys(live.tiers)) {
+    if (!(LIVE_THINK_TIERS as readonly string[]).includes(tier)) throw new Error(`Unknown live tier ${tier}`);
+  }
+  if (typeof live.exhaustion !== "object" || live.exhaustion === null) throw new Error("live.exhaustion must be an object");
+  nonNegativeInteger(live.exhaustion.minThinkTokens, "live.exhaustion.minThinkTokens");
+  positiveInteger(live.exhaustion.graceTicks, "live.exhaustion.graceTicks");
+  validateLiveArchiveConfig(live.archive, "live.archive");
+  if (typeof live.fsyncEveryTick !== "boolean") throw new Error("live.fsyncEveryTick must be a boolean");
+  if (live.genesisFrom !== undefined) {
+    const from = live.genesisFrom;
+    if (typeof from !== "object" || from === null) throw new Error("live.genesisFrom must be an object");
+    if (typeof from.runId !== "string" || !/^run-[a-f0-9]{32}$/.test(from.runId)) {
+      throw new Error("live.genesisFrom.runId must be a run identifier");
+    }
+    if (
+      typeof from.engineVersion !== "string"
+      || from.engineVersion.length === 0
+      || from.engineVersion.length > 128
+    ) {
+      throw new Error("live.genesisFrom.engineVersion must be a non-empty string of at most 128 characters");
+    }
+    positiveInteger(from.tick, "live.genesisFrom.tick");
+    positiveInteger(from.seq, "live.genesisFrom.seq");
+    for (const field of ["eventHash", "stateHash", "runtimeHash", "genesisStateHash"] as const) {
+      if (typeof from[field] !== "string" || !SHA256_HEX.test(from[field])) {
+        throw new Error(`live.genesisFrom.${field} must be a lowercase SHA-256 digest`);
+      }
+    }
+    validateInheritedRuntime(from.runtime);
+    if (typeof from.compaction !== "object" || from.compaction === null) {
+      throw new Error("live.genesisFrom.compaction must be an object");
+    }
+    // Fail closed on a rule this build cannot apply: the inherited state would
+    // otherwise be trusted rather than re-derivable from the parent's.
+    const compaction = from.compaction as { kind?: unknown; archive?: unknown };
+    if (compaction.kind === "none") {
+      for (const key of Object.keys(compaction)) {
+        if (key !== "kind") throw new Error(`live.genesisFrom.compaction contains unknown field ${key}`);
+      }
+    } else if (compaction.kind === "windows") {
+      // The windows travel inside the rule, so the derivation of an inherited
+      // genesis is self-describing: `verifyLiveChain` re-applies exactly these
+      // and never has to read the parent's config to know what was dropped.
+      if (typeof compaction.archive !== "object" || compaction.archive === null) {
+        throw new Error("live.genesisFrom.compaction.archive must be an object");
+      }
+      validateLiveArchiveConfig(compaction.archive as LiveArchiveConfig, "live.genesisFrom.compaction.archive");
+      for (const key of Object.keys(compaction)) {
+        if (key !== "kind" && key !== "archive") {
+          throw new Error(`live.genesisFrom.compaction contains unknown field ${key}`);
+        }
+      }
+    } else {
+      throw new Error(`Unsupported live.genesisFrom.compaction.kind ${String(compaction.kind)}`);
+    }
+    for (const key of Object.keys(from)) {
+      if (!GENESIS_FROM_FIELDS.includes(key)) {
+        throw new Error(`live.genesisFrom contains unknown field ${key}`);
+      }
+    }
+  }
+  for (const key of Object.keys(live)) {
+    if (!["epochTicks", "tiers", "exhaustion", "archive", "fsyncEveryTick", "genesisFrom"].includes(key)) {
+      throw new Error(`live contains unknown field ${key}`);
     }
   }
 }
